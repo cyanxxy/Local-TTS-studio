@@ -199,21 +199,31 @@ export const ReaderTextPane = memo(function ReaderTextPane({
   useEffect(() => {
     if (editing) return;
     let timer: number | undefined;
+    let releaseTimer: number | undefined;
     const handleSelectionChange = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => handleSelectionSettled(), SELECTION_SETTLE_MS);
     };
-    const handlePointerUp = () => {
+    const handlePointerUp = (event: PointerEvent) => {
       pointerDownRef.current = false;
+      // A drag that ends in the margins never reaches the article's mouseup,
+      // and its selectionchange events were skipped while the pointer was
+      // down, so nothing else would open the toolbar. Releases inside the
+      // article are left to its mouseup, which knows about double-clicks.
+      const article = articleRef.current;
+      if (!article || (event.target instanceof Node && article.contains(event.target))) return;
+      window.clearTimeout(releaseTimer);
+      releaseTimer = window.setTimeout(() => handleSelectionSettled(), 0);
     };
     document.addEventListener("selectionchange", handleSelectionChange);
     document.addEventListener("pointerup", handlePointerUp);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(releaseTimer);
       document.removeEventListener("selectionchange", handleSelectionChange);
       document.removeEventListener("pointerup", handlePointerUp);
     };
-  }, [editing]);
+  }, [articleRef, editing]);
 
   // One paragraph is in the tab order at a time (a roving tab stop): the last
   // one focused while it still exists, else the one being spoken, else the

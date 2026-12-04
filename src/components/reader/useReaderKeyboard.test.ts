@@ -73,6 +73,43 @@ describe("useReaderKeyboard", () => {
     expect(editing.options.onJumpToOffset).not.toHaveBeenCalled();
   });
 
+  it("leaves arrows to the selection toolbar and to selected text", () => {
+    const { options, scroller } = setup();
+    const toolbar = document.createElement("div");
+    toolbar.setAttribute("role", "toolbar");
+    const toolbarButton = document.createElement("button");
+    toolbar.append(toolbarButton);
+    scroller.append(toolbar);
+    const article = document.createElement("p");
+    article.textContent = "Selectable words";
+    scroller.append(article);
+
+    fireEvent.keyDown(toolbarButton, { key: "ArrowRight" });
+    expect(options.onJumpToOffset).not.toHaveBeenCalled();
+
+    const range = document.createRange();
+    range.selectNodeContents(article);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.keyDown(scroller, { key: "ArrowRight" });
+    expect(options.onJumpToOffset).not.toHaveBeenCalled();
+
+    window.getSelection()?.removeAllRanges();
+    fireEvent.keyDown(scroller, { key: "ArrowRight" });
+    expect(options.onJumpToOffset).toHaveBeenCalledWith(200);
+  });
+
+  it("treats every contenteditable flavour as text entry", () => {
+    const { options } = setup();
+    for (const value of ["", "true", "plaintext-only"]) {
+      const editable = document.createElement("div");
+      editable.setAttribute("contenteditable", value);
+      document.body.append(editable);
+      fireEvent.keyDown(editable, { key: "ArrowRight" });
+    }
+    expect(options.onJumpToOffset).not.toHaveBeenCalled();
+  });
+
   it("does nothing at the first or last page", () => {
     const { options } = setup({ previousSection: null, nextSection: null });
 

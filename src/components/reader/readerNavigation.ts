@@ -21,9 +21,11 @@ const ABBREVIATION_BEFORE_BREAK = /(?:^|[\s("“‘])(?:mr|mrs|ms|mx|dr|prof|sr|
 const NUMBER_ABBREVIATION_BEFORE_BREAK = /(?:^|[\s("“‘])nos?\.\s*$/iu;
 const NUMBER_AFTER_BREAK = /^\s*[\d#]/u;
 const INITIAL_BEFORE_BREAK = /(?:^|[\s("“‘])(\p{Lu})\.\s*$/u;
-/** "I." is usually the pronoun ending a sentence, unless it sits among initials. */
-const INITIAL_BEFORE_PRONOUN = /\p{Lu}\.\s+I\.\s*$/u;
+/** The break follows an initial that is itself preceded by an initial. */
+const INITIAL_RUN_BEFORE_BREAK = /\p{Lu}\.\s+\p{Lu}\.\s*$/u;
 const INITIAL_AFTER_BREAK = /^\s*\p{Lu}\./u;
+/** "got an A." or "vitamin C.": a lone capital after a lowercase word is a letter, not an initial. */
+const LETTER_AFTER_LOWERCASE_WORD = /(?:^|[\s("“‘])\p{Ll}[\p{L}'’-]*\s+\p{Lu}\.\s*$/u;
 const ABBREVIATION_WINDOW = 16;
 
 /** Tests only the text around the break, so long paragraphs stay linear. */
@@ -34,9 +36,13 @@ function endsWithAbbreviation(paragraph: string, index: number): boolean {
   const head = paragraph.slice(index, index + ABBREVIATION_WINDOW);
   if (ABBREVIATION_BEFORE_BREAK.test(tail)) return true;
   if (NUMBER_ABBREVIATION_BEFORE_BREAK.test(tail)) return NUMBER_AFTER_BREAK.test(head);
-  const initial = tail.match(INITIAL_BEFORE_BREAK)?.[1];
-  if (initial === undefined) return false;
-  return initial !== "I" || INITIAL_BEFORE_PRONOUN.test(tail) || INITIAL_AFTER_BREAK.test(head);
+  if (!INITIAL_BEFORE_BREAK.test(tail)) return false;
+  // A run of initials ("J. R. R. Tolkien") always joins the next words. A
+  // lone capital after a lowercase word is a grade or a letter ("got an A.",
+  // "vitamin C."), so it ends the sentence; otherwise it is a name's initial
+  // ("J. Smith", "George W. Bush").
+  if (INITIAL_RUN_BEFORE_BREAK.test(tail) || INITIAL_AFTER_BREAK.test(head)) return true;
+  return !LETTER_AFTER_LOWERCASE_WORD.test(tail);
 }
 
 function sentenceSegmenter(language: string | undefined): Intl.Segmenter | null {

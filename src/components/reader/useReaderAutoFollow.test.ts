@@ -45,6 +45,18 @@ function setup(initial: Partial<Props> = {}) {
   return { ...view, scroller, article, textarea };
 }
 
+/** The user's input arrives first, then the scroll event it causes. */
+function userScroll(
+  result: { current: { handleScroll: () => void } },
+  scroller: HTMLElement,
+  input: Event = new Event("wheel", { bubbles: true }),
+) {
+  act(() => {
+    scroller.dispatchEvent(input);
+    result.current.handleScroll();
+  });
+}
+
 describe("useReaderAutoFollow", () => {
   beforeEach(() => {
     vi.spyOn(performance, "now").mockReturnValue(10_000);
@@ -56,10 +68,10 @@ describe("useReaderAutoFollow", () => {
   });
 
   it("pauses when the user scrolls during playback, for the current view only", () => {
-    const { result, rerender } = setup();
+    const { result, rerender, scroller } = setup();
     expect(result.current.followPaused).toBe(false);
 
-    act(() => result.current.handleScroll());
+    userScroll(result, scroller);
     expect(result.current.followPaused).toBe(true);
 
     rerender({ scope: "view-2", sectionId: "section-2", sectionStart: 100, isPlaying: true, hasAudio: true, editing: false });
@@ -68,18 +80,18 @@ describe("useReaderAutoFollow", () => {
 
   it("does not pause for scrolls without playing audio", () => {
     const paused = setup({ isPlaying: false });
-    act(() => paused.result.current.handleScroll());
+    userScroll(paused.result, paused.scroller);
     expect(paused.result.current.followPaused).toBe(false);
     paused.unmount();
 
     const silent = setup({ hasAudio: false });
-    act(() => silent.result.current.handleScroll());
+    userScroll(silent.result, silent.scroller);
     expect(silent.result.current.followPaused).toBe(false);
   });
 
   it("hands control back when playback starts again", () => {
-    const { result, rerender } = setup();
-    act(() => result.current.handleScroll());
+    const { result, rerender, scroller } = setup();
+    userScroll(result, scroller);
 
     const base = { scope: "view-1", sectionId: "section-1", sectionStart: 0, hasAudio: true, editing: false };
     rerender({ ...base, isPlaying: false });
@@ -96,11 +108,11 @@ describe("useReaderAutoFollow", () => {
     vi.spyOn(marker, "getBoundingClientRect").mockReturnValue(rect(150));
     vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(0));
 
-    act(() => result.current.handleScroll());
+    userScroll(result, scroller);
     act(() => result.current.release());
     expect(result.current.followPaused).toBe(false);
 
-    act(() => result.current.handleScroll());
+    userScroll(result, scroller);
     act(() => result.current.resume());
     expect(result.current.followPaused).toBe(false);
     // Recentring puts the word in the upper third: 150 - 0.28 * 200.
@@ -132,6 +144,73 @@ describe("useReaderAutoFollow", () => {
     vi.spyOn(marker, "getBoundingClientRect").mockReturnValue(rect(190));
 
     act(() => result.current.scrollMarkerIntoView());
+    act(() => result.current.handleScroll());
+
+    expect(result.current.followPaused).toBe(false);
+  });
+
+  it("lets the user's wheel right after an auto-scroll pause follow", () => {
+    const { result, scroller, article } = setup();
+    const marker = document.createElement("span");
+    marker.className = "reader-word-highlight-active";
+    article.append(marker);
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(0));
+    vi.spyOn(marker, "getBoundingClientRect").mockReturnValue(rect(190));
+    const now = vi.mocked(performance.now);
+
+    act(() => result.current.scrollMarkerIntoView());
+    // Inside the grace window, but newer than the auto-scroll: the user's.
+    now.mockReturnValue(10_050);
+    userScroll(result, scroller);
+
+    expect(result.current.followPaused).toBe(true);
+  });
+
+  it("ignores scroll events that follow no user input, such as reflows", () => {
+    const { result } = setup();
+
+    act(() => result.current.handleScroll());
+
+    expect(result.current.followPaused).toBe(false);
+  });
+
+  it("forgets input that is more than a moment old", () => {
+    const { result, scroller } = setup();
+    act(() => {
+      scroller.dispatchEvent(new Event("wheel", { bubbles: true }));
+    });
+
+    vi.mocked(performance.now).mockReturnValue(12_500);
+    act(() => result.current.handleScroll());
+
+    expect(result.current.followPaused).toBe(false);
+  });
+
+  it("reads touch, pointer and scrolling keys as intent, but not page-turning arrows", () => {
+    for (const input of [
+      new Event("touchmove", { bubbles: true }),
+      new Event("pointerdown", { bubbles: true }),
+      new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+      new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+    ]) {
+      const view = setup();
+      userScroll(view.result, view.scroller, input);
+      expect(view.result.current.followPaused).toBe(true);
+      view.unmount();
+    }
+
+    const turn = setup();
+    userScroll(turn.result, turn.scroller, new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(turn.result.current.followPaused).toBe(false);
+  });
+
+  it("does not take the reset to the top for a user scroll", () => {
+    const { result, rerender, scroller } = setup();
+    act(() => {
+      scroller.dispatchEvent(new Event("wheel", { bubbles: true }));
+    });
+
+    rerender({ scope: "view-2", sectionId: "section-2", sectionStart: 100, isPlaying: true, hasAudio: true, editing: false });
     act(() => result.current.handleScroll());
 
     expect(result.current.followPaused).toBe(false);

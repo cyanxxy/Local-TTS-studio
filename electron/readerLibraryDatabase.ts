@@ -1,3 +1,5 @@
+import { existsSync, renameSync, rmSync } from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const SCHEMA_VERSION = 1;
@@ -10,6 +12,12 @@ const MAX_AUDIO_CACHE_BYTES = 512 * 1024 * 1024;
 const MAX_AUDIO_CACHE_ENTRIES = 96;
 const MAX_AUDIO_CHUNKS = 16_384;
 const MAX_AUDIO_CHUNK_BYTES = 16 * 1024 * 1024;
+/** The WAL file is truncated back to this size after a checkpoint. */
+const JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
+/** Free pages returned to the OS per vacuum pass, so one delete cannot stall the worker. */
+const INCREMENTAL_VACUUM_PAGES = 8_192;
+/** Deleted ids are remembered this long so a late debounced save cannot resurrect them. */
+const DELETED_DOCUMENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface ReaderDocumentRecord {
   id: string;
@@ -93,28 +101,58 @@ function optionalFiniteNumber(value: unknown, label: string): number | undefined
   return value === undefined ? undefined : finiteNumber(value, label);
 }
 
+/** A timestamp may lead the clock only by the renderer's monotonic bumps. */
+const MAX_PROGRESS_FUTURE_MS = 2_000;
+
+/**
+ * A timestamp from the far future would win every later comparison and make
+ * each real write look stale, so a clock that ran ahead is pulled back to just
+ * ahead of now.
+ */
+function clampTimestamp(value: number, now = Date.now()): number {
+  return Math.min(value, now + MAX_PROGRESS_FUTURE_MS);
+}
+
+/** Checks the cheap fields and clamps timestamps; never serialises the record. */
+function validateDocument(value: unknown): {
+  record: ReaderDocumentRecord;
+  snapshotUpdatedAt: number;
+  now: number;
+} {
+  if (!isRecord(value)) throw new TypeError("Reader document must be an object.");
+  const source = value as ReaderDocumentRecord;
+  requiredString(source.id, "Reader document id", 512);
+  requiredString(source.title, "Reader document title", 160);
+  if (typeof source.text !== "string" || source.text.length > MAX_DOCUMENT_TEXT_CHARS) {
+    throw new TypeError(`Reader document text must be at most ${MAX_DOCUMENT_TEXT_CHARS} characters.`);
+  }
+  const now = Date.now();
+  const updatedAt = clampTimestamp(finiteNumber(source.updatedAt, "Reader document updatedAt"), now);
+  finiteNumber(source.lastOpenedAt, "Reader document lastOpenedAt");
+  const record: ReaderDocumentRecord = { ...source, updatedAt };
+  let progressUpdatedAt = updatedAt;
+  if (isRecord(source.progress)) {
+    progressUpdatedAt = clampTimestamp(
+      finiteNumber(source.progress.updatedAt, "Reader document progress updatedAt"),
+      now,
+    );
+    record.progress = { ...source.progress, updatedAt: progressUpdatedAt };
+  }
+  return { record, snapshotUpdatedAt: Math.max(updatedAt, progressUpdatedAt), now };
+}
+
 function parseDocument(value: unknown): {
   record: ReaderDocumentRecord;
   json: string;
   snapshotUpdatedAt: number;
+  now: number;
 } {
-  if (!isRecord(value)) throw new TypeError("Reader document must be an object.");
-  const record = value as ReaderDocumentRecord;
-  requiredString(record.id, "Reader document id", 512);
-  requiredString(record.title, "Reader document title", 160);
-  if (typeof record.text !== "string" || record.text.length > MAX_DOCUMENT_TEXT_CHARS) {
-    throw new TypeError(`Reader document text must be at most ${MAX_DOCUMENT_TEXT_CHARS} characters.`);
-  }
-  const updatedAt = finiteNumber(record.updatedAt, "Reader document updatedAt");
-  finiteNumber(record.lastOpenedAt, "Reader document lastOpenedAt");
-  const progressUpdatedAt = isRecord(record.progress)
-    ? finiteNumber(record.progress.updatedAt, "Reader document progress updatedAt")
-    : updatedAt;
+  const { record, snapshotUpdatedAt, now } = validateDocument(value);
   const json = JSON.stringify(record);
   if (Buffer.byteLength(json, "utf8") > MAX_DOCUMENT_JSON_BYTES) {
     throw new TypeError("Reader document exceeds the SQLite record size limit.");
   }
-  return { record, json, snapshotUpdatedAt: Math.max(updatedAt, progressUpdatedAt) };
+  return { record, json, snapshotUpdatedAt, now };
 }
 
 function toAudioBytes(value: unknown, label: string): Uint8Array {
@@ -173,6 +211,7 @@ function parseCachedAudio(value: unknown): {
   audio: CachedReaderAudio;
   chunks: Array<{ chunk: ReaderAudioChunk; bytes: Uint8Array; metadataJson: string }>;
   metadataJson: string;
+  now: number;
 } {
   if (!isRecord(value)) throw new TypeError("Cached Reader audio must be an object.");
   if (!Array.isArray(value.chunks) || value.chunks.length > MAX_AUDIO_CHUNKS) {
@@ -189,6 +228,7 @@ function parseCachedAudio(value: unknown): {
   if (cacheKey !== JSON.stringify([documentId, sectionId])) {
     throw new TypeError("Reader audio cacheKey does not match its document and section.");
   }
+  const now = Date.now();
   const audio: CachedReaderAudio = {
     cacheKey,
     documentId,
@@ -201,7 +241,7 @@ function parseCachedAudio(value: unknown): {
     playbackRate: finiteNumber(value.playbackRate, "Reader audio playbackRate", 0.01),
     totalDuration: finiteNumber(value.totalDuration, "Reader audio totalDuration"),
     synthesisComplete: value.synthesisComplete === true,
-    updatedAt: finiteNumber(value.updatedAt, "Reader audio updatedAt"),
+    updatedAt: clampTimestamp(finiteNumber(value.updatedAt, "Reader audio updatedAt"), now),
   };
   const { chunks: _chunks, ...metadata } = audio;
   void _chunks;
@@ -213,11 +253,8 @@ function parseCachedAudio(value: unknown): {
   if (metadataBytes > MAX_AUDIO_METADATA_BYTES) {
     throw new TypeError("Cached Reader audio metadata exceeds the SQLite record size limit.");
   }
-  return { audio, chunks, metadataJson };
+  return { audio, chunks, metadataJson, now };
 }
-
-/** A progress timestamp may lead the clock only by the renderer's monotonic bumps. */
-const MAX_PROGRESS_FUTURE_MS = 2_000;
 
 function optionalId(value: unknown, label: string): string | null {
   if (value === null || value === undefined) return null;
@@ -238,7 +275,7 @@ function parseProgress(value: unknown): Record<string, unknown> {
     chapterId: optionalId(value.chapterId, "Reader progress chapterId"),
     sectionId: optionalId(value.sectionId, "Reader progress sectionId"),
     percent: finiteNumber(value.percent, "Reader progress percent"),
-    updatedAt: Math.min(finiteNumber(value.updatedAt, "Reader progress updatedAt"), Date.now() + MAX_PROGRESS_FUTURE_MS),
+    updatedAt: clampTimestamp(finiteNumber(value.updatedAt, "Reader progress updatedAt")),
   };
 }
 
@@ -260,8 +297,10 @@ function mergeProgress(record: ReaderDocumentRecord, progressJson: string | null
 
 function decodeDocument(row: DocumentRow): ReaderDocumentRecord | null {
   try {
+    // Stored rows were validated and size-checked on write, so reading only
+    // parses them; re-serialising every book on each list would be wasted work.
     return mergeProgress({
-      ...parseDocument(JSON.parse(row.record_json)).record,
+      ...validateDocument(JSON.parse(row.record_json)).record,
       lastOpenedAt: row.last_opened_at,
     }, row.progress_json);
   } catch {
@@ -276,7 +315,8 @@ function decodeCachedAudio(audioRow: AudioRow, chunkRows: AudioChunkRow[]): Cach
       const chunkMetadata = JSON.parse(row.metadata_json) as Omit<ReaderAudioChunk, "audio">;
       return {
         ...chunkMetadata,
-        audio: Uint8Array.from(row.audio).buffer,
+        // A typed-array copy is a memcpy and yields an exact-length buffer.
+        audio: new Uint8Array(row.audio).buffer,
       };
     });
     return parseCachedAudio({ ...metadata, chunks }).audio;
@@ -285,23 +325,73 @@ function decodeCachedAudio(audioRow: AudioRow, chunkRows: AudioChunkRow[]): Cach
   }
 }
 
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+/** True for the failures that mean the file itself is damaged, not that it is busy or newer. */
+function isCorruptionError(cause: unknown): boolean {
+  if (!isRecord(cause) && !(cause instanceof Error)) return false;
+  const errcode = (cause as { errcode?: unknown }).errcode;
+  if (typeof errcode === "number" && [SQLITE_CORRUPT, SQLITE_NOTADB].includes(errcode & 0xff)) return true;
+  const message = cause instanceof Error ? cause.message : String((cause as { message?: unknown }).message);
+  return /SQLITE_CORRUPT|SQLITE_NOTADB|not a database|malformed|corrupt/i.test(message);
+}
+
+/**
+ * Renames an unreadable database, and its WAL and shared-memory files, out of
+ * the way so a fresh one can be created. The sidecars go first: a stale WAL left
+ * beside a new main file could be replayed into it.
+ */
+function moveCorruptDatabaseAside(databasePath: string): string {
+  const { dir, name, ext } = path.parse(databasePath);
+  const target = path.join(dir, `${name}.corrupt-${Date.now()}${ext}`);
+  for (const suffix of ["-wal", "-shm"]) {
+    if (!existsSync(databasePath + suffix)) continue;
+    try {
+      renameSync(databasePath + suffix, target + suffix);
+    } catch {
+      rmSync(databasePath + suffix, { force: true });
+    }
+  }
+  if (existsSync(databasePath)) renameSync(databasePath, target);
+  return target;
+}
+
 /**
  * Local Reader persistence for Electron.
  *
  * `PRAGMA user_version` records the schema created for this local database.
  */
 export class ReaderLibraryDatabase {
-  readonly #database: DatabaseSync;
+  #database!: DatabaseSync;
   #closed = false;
 
   constructor(databasePath: string) {
+    try {
+      this.#open(databasePath);
+    } catch (cause) {
+      if (!isCorruptionError(cause)) throw cause;
+      // An unreadable library would otherwise fail every Reader call for good.
+      // Keep the damaged file for recovery and start over with an empty one.
+      const aside = moveCorruptDatabaseAside(databasePath);
+      console.warn(`Reader library database is damaged; moved it to ${aside} and starting a new one.`);
+      this.#open(databasePath);
+    }
+  }
+
+  #open(databasePath: string): void {
     const database = new DatabaseSync(databasePath);
     this.#database = database;
+    this.#closed = false;
     try {
       database.exec("PRAGMA foreign_keys = ON");
       database.exec("PRAGMA busy_timeout = 5000");
+      // Only takes effect while the database has no tables, so it applies to new
+      // libraries; an older one keeps its mode and the vacuum below is a no-op.
+      database.exec("PRAGMA auto_vacuum = INCREMENTAL");
       database.exec("PRAGMA journal_mode = WAL");
       database.exec("PRAGMA synchronous = NORMAL");
+      database.exec(`PRAGMA journal_size_limit = ${JOURNAL_SIZE_LIMIT_BYTES}`);
       this.#initializeSchema();
     } catch (cause) {
       this.#closed = true;
@@ -325,7 +415,15 @@ export class ReaderLibraryDatabase {
           document_id TEXT PRIMARY KEY,
           progress_json TEXT NOT NULL,
           updated_at REAL NOT NULL
-        ) STRICT
+        ) STRICT;
+
+        -- Ids of deleted books, so a debounced save that lands after the delete
+        -- cannot bring the book back. Ids are random, so they are never reused.
+        CREATE TABLE IF NOT EXISTS deleted_documents (
+          id TEXT PRIMARY KEY,
+          deleted_at REAL NOT NULL
+        ) STRICT;
+        DELETE FROM deleted_documents WHERE deleted_at < ${Date.now() - DELETED_DOCUMENT_RETENTION_MS};
       `);
       if (row.user_version === 0) {
         this.#database.exec(`
@@ -367,6 +465,20 @@ export class ReaderLibraryDatabase {
           PRAGMA user_version = 1;
         `);
       }
+      // Eviction order. Like document_progress this is added on every open
+      // instead of behind user_version, so older builds keep opening the file;
+      // rows they write fall back to the default and are evicted first.
+      const columns = this.#database.prepare("PRAGMA table_info(reader_audio)").all() as Array<{ name: string }>;
+      if (!columns.some((column) => column.name === "last_accessed_at")) {
+        this.#database.exec(`
+          ALTER TABLE reader_audio ADD COLUMN last_accessed_at REAL NOT NULL DEFAULT 0;
+          UPDATE reader_audio SET last_accessed_at = updated_at;
+        `);
+      }
+      this.#database.exec(`
+        CREATE INDEX IF NOT EXISTS reader_audio_access_idx
+          ON reader_audio(last_accessed_at ASC, updated_at ASC)
+      `);
     });
   }
 
@@ -430,41 +542,41 @@ export class ReaderLibraryDatabase {
   }
 
   saveDocument(value: unknown): void {
-    const { record, json, snapshotUpdatedAt } = parseDocument(value);
+    const { record, json, snapshotUpdatedAt, now } = parseDocument(value);
+    // A stored timestamp from before timestamps were clamped could still lead
+    // the clock; capping it here, against the same clock reading the write was
+    // clamped with, keeps such a row from rejecting every write.
+    const cap = now + MAX_PROGRESS_FUTURE_MS;
+    const storedProgressUpdatedAt = `COALESCE(
+      CASE
+        WHEN json_valid(documents.record_json)
+        THEN CAST(json_extract(documents.record_json, '$.progress.updatedAt') AS REAL)
+      END,
+      documents.updated_at
+    )`;
     this.#database.prepare(`
       INSERT INTO documents(id, record_json, last_opened_at, updated_at)
-      VALUES (?, ?, ?, ?)
+      SELECT ?1, ?2, ?3, ?4
+      WHERE NOT EXISTS (SELECT 1 FROM deleted_documents WHERE id = ?1)
       ON CONFLICT(id) DO UPDATE SET
         record_json = CASE
           -- Equal timestamps are the same logical snapshot, so the last write
           -- wins, matching saveAudio and the IndexedDB backend the web Reader
           -- uses. Only stale snapshots keep the stored record.
           WHEN excluded.updated_at >= MAX(
-            documents.updated_at,
-            COALESCE(
-              CASE
-                WHEN json_valid(documents.record_json)
-                THEN CAST(json_extract(documents.record_json, '$.progress.updatedAt') AS REAL)
-              END,
-              documents.updated_at
-            )
+            MIN(documents.updated_at, ?5),
+            MIN(${storedProgressUpdatedAt}, ?5)
           )
           THEN excluded.record_json
           ELSE documents.record_json
         END,
         last_opened_at = MAX(documents.last_opened_at, excluded.last_opened_at),
         updated_at = MAX(
-          documents.updated_at,
-          COALESCE(
-            CASE
-              WHEN json_valid(documents.record_json)
-              THEN CAST(json_extract(documents.record_json, '$.progress.updatedAt') AS REAL)
-            END,
-            documents.updated_at
-          ),
+          MIN(documents.updated_at, ?5),
+          MIN(${storedProgressUpdatedAt}, ?5),
           excluded.updated_at
         )
-    `).run(record.id, json, record.lastOpenedAt, snapshotUpdatedAt);
+    `).run(record.id, json, record.lastOpenedAt, snapshotUpdatedAt, cap);
   }
 
   deleteDocument(idValue: unknown): void {
@@ -474,7 +586,15 @@ export class ReaderLibraryDatabase {
       this.#database.prepare("DELETE FROM document_progress WHERE document_id = ?").run(id);
       this.#database.prepare("DELETE FROM documents WHERE id = ?").run(id);
       this.#database.prepare("DELETE FROM settings WHERE key = ? AND value = ?").run(ACTIVE_DOCUMENT_KEY, id);
+      const now = Date.now();
+      this.#database
+        .prepare("INSERT OR REPLACE INTO deleted_documents(id, deleted_at) VALUES (?, ?)")
+        .run(id, now);
+      this.#database
+        .prepare("DELETE FROM deleted_documents WHERE deleted_at < ?")
+        .run(now - DELETED_DOCUMENT_RETENTION_MS);
     });
+    this.#reclaimFreePages();
   }
 
   getActiveDocumentId(): string | null {
@@ -484,29 +604,36 @@ export class ReaderLibraryDatabase {
     return row?.value ?? null;
   }
 
+  /** Ignored for a book that does not exist, so a late call cannot point at a deleted one. */
   setActiveDocumentId(idValue: unknown): void {
     const id = requiredString(idValue, "Active Reader document id", 512);
     this.#database.prepare(`
-      INSERT INTO settings(key, value) VALUES (?, ?)
+      INSERT INTO settings(key, value)
+      SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM documents WHERE id = ?2)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(ACTIVE_DOCUMENT_KEY, id);
   }
 
+  /** Dropped when the document is gone: a late write must not orphan audio rows. */
   saveAudio(value: unknown): void {
     const parsed = parseCachedAudio(value);
-    this.#transaction(() => {
+    const pruned = this.#transaction(() => {
+      const document = this.#database
+        .prepare("SELECT 1 AS present FROM documents WHERE id = ?")
+        .get(parsed.audio.documentId);
+      if (!document) return 0;
       const existing = this.#database
         .prepare("SELECT updated_at FROM reader_audio WHERE cache_key = ?")
         .get(parsed.audio.cacheKey) as { updated_at: number } | undefined;
       // A final section flush can race an older debounced write. Timestamps are
       // monotonic at the caller, so never let the stale snapshot win the race.
       // Equal timestamps: last write wins, matching the IndexedDB backend.
-      if (existing && existing.updated_at > parsed.audio.updatedAt) return;
+      if (existing && clampTimestamp(existing.updated_at, parsed.now) > parsed.audio.updatedAt) return 0;
       this.#database.prepare("DELETE FROM reader_audio WHERE cache_key = ?").run(parsed.audio.cacheKey);
       this.#database.prepare(`
         INSERT INTO reader_audio(
-          cache_key, document_id, section_id, byte_length, updated_at, record_json
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          cache_key, document_id, section_id, byte_length, updated_at, record_json, last_accessed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
         parsed.audio.cacheKey,
         parsed.audio.documentId,
@@ -514,6 +641,7 @@ export class ReaderLibraryDatabase {
         parsed.audio.byteLength,
         parsed.audio.updatedAt,
         parsed.metadataJson,
+        Date.now(),
       );
       const insertChunk = this.#database.prepare(`
         INSERT INTO reader_audio_chunks(cache_key, chunk_order, metadata_json, audio)
@@ -522,14 +650,15 @@ export class ReaderLibraryDatabase {
       parsed.chunks.forEach(({ bytes, metadataJson }, order) => {
         insertChunk.run(parsed.audio.cacheKey, order, metadataJson, bytes);
       });
-      this.#pruneAudio(parsed.audio.cacheKey);
+      return this.#pruneAudio(parsed.audio.cacheKey);
     });
+    if (pruned > 0) this.#reclaimFreePages();
   }
 
   getAudio(documentIdValue: unknown, sectionIdValue: unknown): CachedReaderAudio | null {
     const documentId = requiredString(documentIdValue, "Reader audio documentId", 512);
     const sectionId = requiredString(sectionIdValue, "Reader audio sectionId", 512);
-    return this.#transaction(() => {
+    const audio = this.#transaction(() => {
       const audioRow = this.#database.prepare(`
         SELECT record_json
         FROM reader_audio
@@ -545,6 +674,18 @@ export class ReaderLibraryDatabase {
       `).all(cacheKey) as unknown as AudioChunkRow[];
       return decodeCachedAudio(audioRow, chunkRows);
     }, "DEFERRED");
+    if (audio) {
+      // Eviction follows use, not writes, and this leaves updated_at alone: that
+      // column orders saves, and bumping it would make a newer save look stale.
+      try {
+        this.#database
+          .prepare("UPDATE reader_audio SET last_accessed_at = ? WHERE cache_key = ?")
+          .run(Date.now(), audio.cacheKey);
+      } catch {
+        // A lost recency bump only makes eviction slightly less accurate.
+      }
+    }
+    return audio;
   }
 
   /**
@@ -577,22 +718,25 @@ export class ReaderLibraryDatabase {
     const documentId = requiredString(documentIdValue, "Reader audio documentId", 512);
     if (sectionIdValue === undefined) {
       this.#database.prepare("DELETE FROM reader_audio WHERE document_id = ?").run(documentId);
-      return;
+    } else {
+      const sectionId = requiredString(sectionIdValue, "Reader audio sectionId", 512);
+      this.#database
+        .prepare("DELETE FROM reader_audio WHERE document_id = ? AND section_id = ?")
+        .run(documentId, sectionId);
     }
-    const sectionId = requiredString(sectionIdValue, "Reader audio sectionId", 512);
-    this.#database
-      .prepare("DELETE FROM reader_audio WHERE document_id = ? AND section_id = ?")
-      .run(documentId, sectionId);
+    this.#reclaimFreePages();
   }
 
-  #pruneAudio(protectedCacheKey: string): void {
+  /** Evicts the least recently used entries and returns how many were removed. */
+  #pruneAudio(protectedCacheKey: string): number {
     const entries = this.#database.prepare(`
       SELECT cache_key, byte_length
       FROM reader_audio
-      ORDER BY updated_at ASC
+      ORDER BY last_accessed_at ASC, updated_at ASC
     `).all() as unknown as AudioPruneRow[];
     let totalBytes = entries.reduce((total, entry) => total + entry.byte_length, 0);
     let totalEntries = entries.length;
+    let pruned = 0;
     const deleteAudio = this.#database.prepare("DELETE FROM reader_audio WHERE cache_key = ?");
     for (const entry of entries) {
       if (totalBytes <= MAX_AUDIO_CACHE_BYTES && totalEntries <= MAX_AUDIO_CACHE_ENTRIES) break;
@@ -600,6 +744,21 @@ export class ReaderLibraryDatabase {
       deleteAudio.run(entry.cache_key);
       totalBytes -= entry.byte_length;
       totalEntries -= 1;
+      pruned += 1;
+    }
+    return pruned;
+  }
+
+  /**
+   * Hands a bounded number of freed pages back to the file. A no-op for a
+   * database created before incremental auto-vacuum; never a full VACUUM, which
+   * would rewrite the whole library.
+   */
+  #reclaimFreePages(): void {
+    try {
+      this.#database.exec(`PRAGMA incremental_vacuum(${INCREMENTAL_VACUUM_PAGES})`);
+    } catch {
+      // Reclaiming space is an optimisation; the delete that preceded it stands.
     }
   }
 

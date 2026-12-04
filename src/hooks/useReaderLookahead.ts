@@ -144,12 +144,13 @@ export function useReaderLookahead({
   const render = useEffectEvent(async (job: Job) => {
     const { signal } = job.controller;
     const target = nextSection;
-    if (!document || !target || !signatureParts || signature === null) return;
     const finish = (status: ReaderLookaheadStatus) => {
       finishedKeyRef.current = job.key;
       setOutcome({ key: job.key, status });
     };
     try {
+      // Inside the try so `running` is released on this early return too.
+      if (!document || !target || !signatureParts || signature === null) return;
       if (await library.hasAudio(document.id, target.id, signature)) {
         signal.throwIfAborted();
         finish("ready");
@@ -207,6 +208,10 @@ export function useReaderLookahead({
     const job = jobRef.current;
     if (!job) return;
     job.controller.abort(new DOMException("The look-ahead was superseded.", "AbortError"));
+    // The render that set "rendering" is gone; were its key to come back
+    // before anything else settles, the status would claim a render that is
+    // not running.
+    setOutcome((current) => (current?.key === job.key && current.status === "rendering" ? null : current));
   }, [key]);
 
   // Starts once the current section is playing; pausing afterwards does not

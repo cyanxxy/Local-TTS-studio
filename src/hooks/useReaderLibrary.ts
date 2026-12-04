@@ -103,6 +103,15 @@ export interface UseReaderLibraryReturn {
   /** Whether a finished section is already saved under `signature`; reads no PCM from storage. */
   hasAudio: (documentId: string, sectionId: string, signature: string) => Promise<boolean>;
   clearAudio: (documentId: string, sectionId?: string) => Promise<void>;
+  /**
+   * Runs `handler` whenever the library flushes pending writes (the page is
+   * hidden or closed, the Reader unmounts, the desktop shell asks before it
+   * quits), so state held outside the library, such as the section audio still
+   * waiting on its save timer, goes out with them. A handler issues its writes
+   * through this library; the flush then waits for them. Returns the
+   * unregister function.
+   */
+  registerFlushHandler: (handler: () => void) => () => void;
 }
 
 function sortDocuments(documents: readonly ReaderDocumentRecord[]): ReaderDocumentRecord[] {
@@ -222,6 +231,10 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   // base a save merges another tab's edits against.
   const storedBaseRef = useRef(new Map<string, ReaderDocumentRecord>());
   const documentSaveChainsRef = useRef(new Map<string, Promise<void>>());
+  // Books being (or already) deleted: a save that was queued before the delete
+  // must not write the book back, nor remember it as stored.
+  const deletedIdsRef = useRef(new Set<string>());
+  const flushHandlersRef = useRef(new Set<() => void>());
   const sectionsRef = useRef(new Map<string, {
     text: string;
     chapters: ReaderDocumentRecord["chapters"];
@@ -236,12 +249,10 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     return sections;
   }, []);
 
-  useEffect(() => {
-    documentsRef.current = documents;
-  }, [documents]);
-  useEffect(() => {
-    activeDocumentIdRef.current = activeDocumentId;
-  }, [activeDocumentId]);
+  // `documentsRef` and `activeDocumentIdRef` are not synced from state: every
+  // `setDocuments` / `setActiveDocumentIdState` call below writes its ref in
+  // the same step, so the ref is always at least as new as the state. Copying
+  // state back in an effect could only revert a newer direct write.
 
   const reportError = useCallback((cause: unknown) => {
     if (isReaderLibraryShutdownError(cause)) return;
@@ -266,7 +277,9 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   const saveDocument = useCallback((document: ReaderDocumentRecord): Promise<void> => {
     const chains = documentSaveChainsRef.current;
     const write = async () => {
+      if (deletedIdsRef.current.has(document.id)) return;
       const stored = await saveReaderDocument(document, storedBaseRef.current.get(document.id) ?? null);
+      if (deletedIdsRef.current.has(document.id)) return;
       storedBaseRef.current.set(document.id, stored);
       if (stored === document) return;
       // Another tab's edits were merged in. Carry them into this tab's copy,
@@ -299,7 +312,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   // Reading position is the one thing that changes while a book plays, so it
   // is stored as its own small record instead of rewriting the whole book.
   const persistProgress = useCallback((document: ReaderDocumentRecord) => {
-    if (!persistent) return;
+    if (!persistent || deletedIdsRef.current.has(document.id)) return;
     void trackSave(saveReaderProgress(document.id, document.progress, document));
   }, [persistent, trackSave]);
 
@@ -393,6 +406,15 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     progressSaveTimersRef.current.clear();
     documentSaveTimersRef.current.clear();
 
+    // Before the in-flight set is read below, so what they write is awaited.
+    for (const handler of [...flushHandlersRef.current]) {
+      try {
+        handler();
+      } catch (cause) {
+        reportError(cause);
+      }
+    }
+
     if (!persistent) return Promise.resolve();
     for (const id of pendingIds) {
       const latest = documentsRef.current.find((document) => document.id === id);
@@ -408,7 +430,14 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     // ones, so wait on the whole in-flight set rather than only what this call
     // issued.
     return Promise.allSettled([...inFlightSavesRef.current]).then(() => undefined);
-  }, [persistProgress, persistent, saveDocument, trackSave]);
+  }, [persistProgress, persistent, reportError, saveDocument, trackSave]);
+
+  const registerFlushHandler = useCallback((handler: () => void) => {
+    flushHandlersRef.current.add(handler);
+    return () => {
+      flushHandlersRef.current.delete(handler);
+    };
+  }, []);
 
   useEffect(() => {
     // React unmount is not part of closing a window or a browser tab, so the
@@ -465,34 +494,69 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   }, [persistent, replaceDocument, saveDocument]);
 
   const deleteDocument = useCallback(async (id: string) => {
-    const remaining = documentsRef.current.filter((document) => document.id !== id);
-    documentsRef.current = sortDocuments(remaining);
-    setDocuments(sortDocuments(remaining));
+    const removed = documentsRef.current.find((document) => document.id === id) ?? null;
+    const wasActive = activeDocumentIdRef.current === id;
+    // From here nothing may write this book again: a save queued behind an
+    // earlier one, a debounce timer, a progress or audio write.
+    deletedIdsRef.current.add(id);
     for (const timers of [textSaveTimersRef, progressSaveTimersRef, documentSaveTimersRef]) {
       const timer = timers.current.get(id);
       if (timer !== undefined) window.clearTimeout(timer);
       timers.current.delete(id);
     }
     pendingTextStructureIdsRef.current.delete(id);
-    storedBaseRef.current.delete(id);
-    if (persistent) await deleteReaderDocument(id);
     for (const [cacheKey, audio] of memoryAudioRef.current) {
       if (audio.documentId === id) memoryAudioRef.current.delete(cacheKey);
     }
     sectionsRef.current.delete(id);
-    if (activeDocumentIdRef.current === id) {
-      let replacement = remaining[0] ?? null;
-      if (!replacement) {
-        replacement = createReaderDocument({ text: "Start a new document here.", sourceType: "text" });
-        documentsRef.current = [replacement];
-        setDocuments([replacement]);
-        if (persistent) await saveDocument(replacement);
-      }
+
+    // The state moves first, and the switch to another book with it: the
+    // Reader never keeps showing a book that is going away, and it cannot be
+    // left blank by a storage failure further down.
+    const remaining = sortDocuments(documentsRef.current.filter((document) => document.id !== id));
+    let replacement = wasActive ? remaining[0] ?? null : null;
+    let placeholder: ReaderDocumentRecord | null = null;
+    if (wasActive && !replacement) {
+      placeholder = createReaderDocument({ text: "Start a new document here.", sourceType: "text" });
+      replacement = placeholder;
+    }
+    const nextDocuments = placeholder ? [placeholder] : remaining;
+    documentsRef.current = nextDocuments;
+    setDocuments(nextDocuments);
+    if (replacement) {
       activeDocumentIdRef.current = replacement.id;
       setActiveDocumentIdState(replacement.id);
-      if (persistent) await setActiveReaderDocumentId(replacement.id);
     }
-  }, [persistent, saveDocument]);
+    if (!persistent) return;
+
+    try {
+      // Writes already under way land first, so the delete is what is left.
+      await Promise.allSettled([...inFlightSavesRef.current]);
+      await deleteReaderDocument(id);
+    } catch (cause) {
+      // Still in storage, so still in the library: bring it back, and the
+      // book that was open with it unless the listener has moved on.
+      deletedIdsRef.current.delete(id);
+      if (removed && !documentsRef.current.some((document) => document.id === id)) {
+        const restored = sortDocuments([
+          removed,
+          ...documentsRef.current.filter((document) => document.id !== placeholder?.id),
+        ]);
+        documentsRef.current = restored;
+        setDocuments(restored);
+        if (replacement && activeDocumentIdRef.current === replacement.id) {
+          activeDocumentIdRef.current = id;
+          setActiveDocumentIdState(id);
+        }
+        // Whatever its timers still held was dropped above.
+        persistDocument(removed);
+      }
+      throw cause;
+    }
+    storedBaseRef.current.delete(id);
+    if (placeholder) await saveDocument(placeholder);
+    if (replacement) await setActiveReaderDocumentId(replacement.id);
+  }, [persistDocument, persistent, saveDocument]);
 
   const finalizeActiveTextEdit = useCallback((documentId?: string) => {
     const id = documentId ?? activeDocumentIdRef.current;
@@ -747,9 +811,18 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     });
   }, [replaceDocument]);
 
+  // Audio saves are awaited by a flush like any other write, but still reject
+  // to their caller, which knows what to retry.
   const saveAudio = useCallback(async (audio: CachedReaderAudio) => {
+    if (deletedIdsRef.current.has(audio.documentId)) return;
     const normalized = rememberReaderAudio(memoryAudioRef.current, audio);
-    if (persistent) await saveCachedReaderAudio(normalized);
+    if (!persistent) return;
+    const save = saveCachedReaderAudio(normalized);
+    const settled: Promise<void> = save.then(() => undefined, () => undefined).finally(() => {
+      inFlightSavesRef.current.delete(settled);
+    });
+    inFlightSavesRef.current.add(settled);
+    await save;
   }, [persistent]);
 
   const loadAudio = useCallback(async (documentId: string, sectionId: string) => {
@@ -806,6 +879,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     loadAudio,
     hasAudio,
     clearAudio,
+    registerFlushHandler,
   }), [
     activeDocument,
     addBookmark,
@@ -822,6 +896,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     loading,
     openDocument,
     persistent,
+    registerFlushHandler,
     removeBookmark,
     removeHighlight,
     removeNote,

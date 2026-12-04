@@ -62,21 +62,30 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/**
+ * Book text is not Markdown. Escaping stops it from opening links, images
+ * (`![x](y)` loses its `!` once `[` is escaped), raw HTML, or code spans.
+ */
+function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`<>[\]]/g, "\\$&");
+}
+
 /** One Markdown line: a line break inside a title or label must not start a heading. */
 function inline(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+  return escapeMarkdown(text.replace(/\s+/g, " ").trim());
 }
 
 function blockquote(text: string): string {
-  return text.trim().split("\n").map((line) => (line.trim() ? `> ${line.trim()}` : ">")).join("\n");
+  return text.trim().split("\n").map((line) => (line.trim() ? `> ${escapeMarkdown(line.trim())}` : ">")).join("\n");
 }
 
 function fileStem(title: string): string {
-  const stem = title
+  const stem = Array.from(title
     .normalize("NFKC")
     .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+/, "")
+    .replace(/^-+/, ""))
     .slice(0, 80)
+    .join("")
     .replace(/-+$/, "");
   return stem || "reader";
 }

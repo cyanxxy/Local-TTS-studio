@@ -124,7 +124,9 @@ export const ReaderImportMenu = memo(function ReaderImportMenu({
                   value={urlInput}
                   onChange={(event) => setUrlInput(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") void handleUrlImport();
+                    // Enter that confirms an IME candidate is not a submit.
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    void handleUrlImport();
                   }}
                   placeholder="https://example.com/article"
                   className="mt-2 w-full rounded-xl border border-border bg-text-primary/[0.04] px-3 py-2.5 text-sm normal-case tracking-normal text-text-primary outline-none placeholder:text-text-muted focus:border-accent/40"

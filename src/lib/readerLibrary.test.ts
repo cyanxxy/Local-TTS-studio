@@ -503,3 +503,34 @@ describe("readerLibrary", () => {
     });
   });
 });
+
+describe("mergeReaderDocumentEdits across text edits", () => {
+  const bookmarkAt = (id: string, textOffset: number) => (
+    { id, label: id, textOffset, chapterId: null, sectionId: null, positionSec: 0, createdAt: 1 }
+  );
+
+  it("moves the other tab's bookmark when this tab edited the text", () => {
+    const base = createReaderDocument({ id: "m", text: "One. Two. Three.", now: 100 });
+    const local = { ...base, text: `Intro line. ${base.text}`, chapters: base.chapters.map((c) => ({ ...c, end: c.end + 12 })), updatedAt: 200 };
+    const remote = { ...base, bookmarks: [bookmarkAt("b", base.text.indexOf("Three"))], updatedAt: 150 };
+    const merged = mergeReaderDocumentEdits(base, local, remote);
+    expect(merged.text).toBe(local.text);
+    expect(merged.text.slice(merged.bookmarks[0].textOffset)).toBe("Three.");
+  });
+
+  it("moves this tab's bookmark when the other tab edited the text", () => {
+    const base = createReaderDocument({ id: "m", text: "One. Two. Three.", now: 100 });
+    const local = { ...base, bookmarks: [bookmarkAt("b", base.text.indexOf("Three"))], updatedAt: 200 };
+    const remote = { ...base, text: `Intro line. ${base.text}`, updatedAt: 150 };
+    const merged = mergeReaderDocumentEdits(base, local, remote);
+    expect(merged.text).toBe(remote.text);
+    expect(merged.text.slice(merged.bookmarks[0].textOffset)).toBe("Three.");
+  });
+
+  it("keeps a chapters-only edit made on the other tab", () => {
+    const base = createReaderDocument({ id: "m", text: "One. Two. Three.", now: 100 });
+    const renamed = base.chapters.map((chapter) => ({ ...chapter, title: "Renamed" }));
+    const merged = mergeReaderDocumentEdits(base, { ...base, title: "Local", updatedAt: 200 }, { ...base, chapters: renamed, updatedAt: 150 });
+    expect(merged.chapters.map((chapter) => chapter.title)).toEqual(["Renamed"]);
+  });
+});

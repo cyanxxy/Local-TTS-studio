@@ -86,8 +86,12 @@ export function useReaderMediaSession({
     next: nextSection ? () => playSection(nextSection) : undefined,
   };
 
+  // Enabled for as long as a book is open, not only while audio is loaded: a
+  // section turn briefly empties the player, and withdrawing the OS controls
+  // for that gap would drop and rebuild them on every page. The position
+  // simply stays unreported until there is a duration.
   useMediaSession({
-    enabled: active && document !== null && totalDuration > 0,
+    enabled: active && document !== null,
     nowPlaying,
     isPlaying,
     duration: totalDuration,

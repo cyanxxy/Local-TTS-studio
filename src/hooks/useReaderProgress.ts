@@ -87,7 +87,11 @@ export function useReaderProgress({
   const autoAdvancedSectionRef = useRef<string | null>(null);
   const regeneratedSectionRef = useRef<string | null>(null);
   const autoAdvanceHeldRef = useRef(false);
+  const documentId = document?.id ?? null;
   const sectionId = section?.id ?? null;
+  // Section ids repeat across books (each untitled book has the same first
+  // one), so what has been advanced or regenerated is tracked per book too.
+  const sectionKey = documentId !== null && sectionId !== null ? `${documentId}\u0000${sectionId}` : null;
 
   const recordProgress = useCallback(() => {
     if (!active || !document || !section) return;
@@ -152,7 +156,7 @@ export function useReaderProgress({
   useEffect(() => {
     autoAdvancedSectionRef.current = null;
     regeneratedSectionRef.current = null;
-  }, [sectionId]);
+  }, [sectionKey]);
 
   const maybeAutoAdvance = useCallback(() => {
     if (
@@ -173,15 +177,15 @@ export function useReaderProgress({
       if (
         !regenerate
         || autoAdvanceHeldRef.current
-        || regeneratedSectionRef.current === section.id
+        || regeneratedSectionRef.current === sectionKey
         || !isPartialAudio?.()
       ) return;
-      regeneratedSectionRef.current = section.id;
+      regeneratedSectionRef.current = sectionKey;
       regenerate();
       return;
     }
-    if (!nextSection || autoAdvancedSectionRef.current === section.id) return;
-    autoAdvancedSectionRef.current = section.id;
+    if (!nextSection || autoAdvancedSectionRef.current === sectionKey) return;
+    autoAdvancedSectionRef.current = sectionKey;
     advance(nextSection, autoAdvanceHeldRef.current ? null : { autoPlay: true, autoGenerate: true });
   }, [
     active,
@@ -196,6 +200,7 @@ export function useReaderProgress({
     nextSection,
     regenerate,
     section,
+    sectionKey,
     segments.length,
     totalDuration,
   ]);
