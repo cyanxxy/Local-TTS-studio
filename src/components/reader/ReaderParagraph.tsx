@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { READER_HIGHLIGHT_SWATCHES } from "./readerHighlightColors";
 import { sameOverlayParts, type OverlayPart, type TextBlock } from "./readerTextLayout";
 
@@ -40,6 +40,50 @@ function sameParagraph(previous: ReaderParagraphProps, next: ReaderParagraphProp
 }
 
 /**
+ * The spoken word's offsets, held still while the reader has text selected in
+ * this paragraph. The word marker splits the paragraph's text into spans, and
+ * moving it to the next word rewrites those text nodes, which collapses the
+ * user's native selection. So the split stays where the selection was made
+ * until the selection is gone (and playback has moved on in the meantime).
+ */
+function useWordFrozenBySelection(
+  paragraphRef: RefObject<HTMLParagraphElement | null>,
+  wordStart: number,
+  wordEnd: number,
+): { start: number; end: number } {
+  const [frozen, setFrozen] = useState<{ start: number; end: number } | null>(null);
+  const latest = useRef({ start: wordStart, end: wordEnd });
+  useLayoutEffect(() => {
+    latest.current = { start: wordStart, end: wordEnd };
+  });
+  // Only the paragraph being read has a split to protect, plus one that is
+  // already frozen and must notice when the selection goes away.
+  const watching = wordStart >= 0 || frozen !== null;
+  useEffect(() => {
+    if (!watching) return;
+    const sync = () => {
+      const paragraph = paragraphRef.current;
+      const selection = window.getSelection();
+      const held = Boolean(
+        paragraph
+        && selection
+        && selection.rangeCount > 0
+        && !selection.isCollapsed
+        && selection.getRangeAt(0).intersectsNode(paragraph),
+      );
+      setFrozen((current) => {
+        if (!held) return null;
+        return current ?? { ...latest.current };
+      });
+    };
+    document.addEventListener("selectionchange", sync);
+    sync();
+    return () => document.removeEventListener("selectionchange", sync);
+  }, [paragraphRef, watching]);
+  return frozen ?? { start: wordStart, end: wordEnd };
+}
+
+/**
  * One paragraph of the reading pane. Memoised on its own parts plus the word
  * offsets, so a word advancing re-renders only the paragraph containing it —
  * the rest of a chapter's spans stay untouched between sections.
@@ -53,11 +97,14 @@ export const ReaderParagraph = memo(function ReaderParagraph({
   tabStop = false,
   describedBy,
 }: ReaderParagraphProps) {
+  const paragraphRef = useRef<HTMLParagraphElement>(null);
+  const { start: shownWordStart, end: shownWordEnd } = useWordFrozenBySelection(paragraphRef, wordStart, wordEnd);
   const layoutClassName = heading
     ? "reader-chapter-heading"
     : block.blankLineBefore ? "reader-paragraph-spaced" : "";
   return (
     <p
+      ref={paragraphRef}
       data-block-start={block.start}
       role={heading ? "heading" : undefined}
       aria-level={heading ? 3 : undefined}
@@ -72,7 +119,7 @@ export const ReaderParagraph = memo(function ReaderParagraph({
         const highlight = part.highlight;
         const style = highlight ? READER_HIGHLIGHT_SWATCHES[highlight].wash : undefined;
         const partEnd = part.start + part.text.length;
-        const overlaps = wordStart >= 0 && wordStart < partEnd && wordEnd > part.start;
+        const overlaps = shownWordStart >= 0 && shownWordStart < partEnd && shownWordEnd > part.start;
 
         if (!overlaps) {
           return (
@@ -85,8 +132,8 @@ export const ReaderParagraph = memo(function ReaderParagraph({
         // Split around the spoken word rather than re-deriving every span in the
         // section from scratch. Auto-follow looks for the
         // reader-word-highlight-active element, so it must stay in the DOM.
-        const localStart = Math.max(0, wordStart - part.start);
-        const localEnd = Math.min(part.text.length, wordEnd - part.start);
+        const localStart = Math.max(0, shownWordStart - part.start);
+        const localEnd = Math.min(part.text.length, shownWordEnd - part.start);
         const before = part.text.slice(0, localStart);
         const word = part.text.slice(localStart, localEnd);
         const after = part.text.slice(localEnd);
@@ -102,7 +149,7 @@ export const ReaderParagraph = memo(function ReaderParagraph({
           ),
           word && (
             <span
-              key={`word-${part.start + localStart}`}
+              key={`word-${part.start}`}
               className={wordClassName}
               data-reader-active-word="true"
               data-highlight={highlight}
@@ -111,7 +158,7 @@ export const ReaderParagraph = memo(function ReaderParagraph({
             </span>
           ),
           after && (
-            <span key={`tail-${part.start + localEnd}`} className={className} style={style} data-highlight={highlight}>
+            <span key={`tail-${part.start}`} className={className} style={style} data-highlight={highlight}>
               {after}
             </span>
           ),

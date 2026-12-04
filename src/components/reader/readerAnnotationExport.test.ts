@@ -169,3 +169,28 @@ describe("readerAnnotationExport", () => {
       .toBe("reader-annotations.json");
   });
 });
+
+describe("readerAnnotationExport escaping", () => {
+  it("escapes Markdown and HTML in book text, titles and authors", () => {
+    const text = "# Ch <b>1</b>\nSee ![x](http://e.com/i.png) and [link](http://e.com) with `code`.";
+    const book = createReaderDocument({ id: "esc", title: "A [Title] <i>", author: "Ann <script>", text });
+    const start = text.indexOf("See");
+    const markdown = buildReaderAnnotationsMarkdown({
+      ...book,
+      highlights: [{ id: "h", start, end: text.length, color: "yellow", quote: text.slice(start), createdAt: 1, updatedAt: 1 }],
+    }, EXPORTED_AT);
+    expect(markdown).toContain("# A \\[Title\\] \\<i\\>");
+    expect(markdown).toContain("by Ann \\<script\\>");
+    expect(markdown).toContain("> See !\\[x\\](http://e.com/i.png) and \\[link\\](http://e.com) with \\`code\\`.");
+    expect(markdown).not.toMatch(/(?<!\\)</);
+  });
+
+  it("cuts the file name on code points, never inside a surrogate pair", () => {
+    const { fileName } = buildReaderAnnotationFile(
+      { ...annotatedBook(), title: "𠮷".repeat(81) },
+      "json",
+      EXPORTED_AT,
+    );
+    expect(fileName).toBe(`${"𠮷".repeat(80)}-annotations.json`);
+  });
+});

@@ -4,6 +4,8 @@ All notable changes to Open TTS are documented here.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-04
+
 ### Added
 
 - One-command Windows installer, `scripts/install-windows.ps1`, the Windows
@@ -19,6 +21,34 @@ All notable changes to Open TTS are documented here.
   `build/icon-source.png` and `build/icon-macos-source.png`.
 
 ### Fixed
+
+- Reader review fixes:
+  - **Import.** Chapters imported from HTML, EPUB or a URL no longer start a
+    few characters early when lines ended in spaces. URL import keeps plain
+    text paragraphs and decodes non-UTF-8 pages by their declared charset.
+    Markdown front matter is no longer a chapter, and headings are placed
+    exactly. Long Markdown lines no longer freeze the app. EPUB chapters with
+    self-closed tags are no longer dropped, and table-of-contents labels come
+    from the table of contents. Sections split at Chinese and Japanese
+    sentence ends and never inside a surrogate pair.
+  - **Library.** A deleted book can no longer come back from a late save, and
+    a failed delete no longer leaves the Reader blank. Note edits are saved
+    when the drawer closes. Section audio is saved on quit. A corrupt library
+    database is moved aside and recreated instead of breaking the Reader, and
+    a clock that ran ahead no longer makes later saves silently stale.
+  - **Playback.** A cache read error regenerates the section
+    instead of stopping continuous listening. The sleep timer now stops on
+    time after the computer has slept. The system media controls stay in
+    place between sections.
+  - **Reading.** Selecting text in the paragraph being read no longer
+    collapses. The selection toolbar appears when a drag ends in the margin.
+    Auto-follow only pauses for real user scrolling. Arrow keys no longer turn
+    the page from the selection toolbar or while text is selected. Escape and
+    Enter no longer act mid-IME composition. Sentence stepping no longer
+    merges sentences that end in a letter grade ("got an A."). Word
+    highlighting is finer for CJK text.
+  - **Export.** Markdown export escapes characters that would render as HTML,
+    links or images.
 
 - Using a cloned voice without a Qwen3 voice-clone (Base) model only said
   "Install a Qwen3 Base model in Qwen3 model setup first", and setup's

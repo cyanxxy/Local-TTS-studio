@@ -88,6 +88,18 @@ describe("readerLibraryWorker", () => {
     active.send({ type: "save-audio-end", requestId });
   }
 
+  // Audio is only stored for a book that exists, so each test saves its books first.
+  function saveDocuments(active: WorkerHarness, ...ids: string[]): void {
+    for (const id of ids) {
+      active.send({
+        type: "request",
+        requestId: `save-document-${id}`,
+        operation: "saveDocument",
+        args: [createDocument(id, 100)],
+      });
+    }
+  }
+
   function messageFor(requestId: string, type: string): Record<string, unknown> | undefined {
     return worker?.posted.find((message) => message.requestId === requestId && message.type === type);
   }
@@ -151,6 +163,7 @@ describe("readerLibraryWorker", () => {
 
   it("drops only the deleted section's in-flight save", async () => {
     const active = await startWorker();
+    saveDocuments(active, "doc-1");
 
     active.send({
       type: "save-audio-start",
@@ -175,6 +188,7 @@ describe("readerLibraryWorker", () => {
 
   it("drops every in-flight save for a document when the delete omits the section", async () => {
     const active = await startWorker();
+    saveDocuments(active, "doc-1", "doc-2");
 
     active.send({
       type: "save-audio-start",
@@ -222,6 +236,7 @@ describe("readerLibraryWorker", () => {
 
   it("keeps an in-flight save that no delete targeted", async () => {
     const active = await startWorker();
+    saveDocuments(active, "doc-1");
 
     saveAudio("save-1", audioMetadata("doc-1", "section-1", 200), 2, () => {
       active.send({ type: "request", requestId: "delete", operation: "deleteAudio", args: ["doc-1", "section-2"] });
@@ -232,6 +247,7 @@ describe("readerLibraryWorker", () => {
 
   it("ignores delete requests whose ids cannot remove rows", async () => {
     const active = await startWorker();
+    saveDocuments(active, "doc-1");
 
     saveAudio("save-1", audioMetadata("doc-1", "section-1", 200), 2, () => {
       active.send({ type: "request", requestId: "delete", operation: "deleteAudio", args: ["doc-1", 42] });
@@ -239,5 +255,23 @@ describe("readerLibraryWorker", () => {
 
     expect(messageFor("delete", "result")).toMatchObject({ ok: false });
     expect(readAudio("doc-1", "section-1", "read-1")).toMatchObject({ signature: "signature-200" });
+  });
+  it("drops a streamed audio save for a book that is gone, and a late save of the book", async () => {
+    const active = await startWorker();
+    saveDocuments(active, "doc-1");
+    active.send({ type: "request", requestId: "delete", operation: "deleteDocument", args: ["doc-1"] });
+
+    saveAudio("save-1", audioMetadata("doc-1", "section-1", 200), 1);
+    active.send({
+      type: "request",
+      requestId: "late-save",
+      operation: "saveDocument",
+      args: [createDocument("doc-1", 300)],
+    });
+    active.send({ type: "request", requestId: "get", operation: "getDocument", args: ["doc-1"] });
+
+    expect(messageFor("save-1", "save-audio-result")).toMatchObject({ ok: true });
+    expect(readAudio("doc-1", "section-1", "read-1")).toBeNull();
+    expect(messageFor("get", "result")).toMatchObject({ ok: true, value: null });
   });
 });

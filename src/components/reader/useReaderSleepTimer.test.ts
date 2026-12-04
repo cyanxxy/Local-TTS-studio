@@ -68,6 +68,39 @@ describe("useReaderSleepTimer", () => {
     expect(onHoldChange).not.toHaveBeenCalled();
   });
 
+  it("expires on the wall clock when the machine slept through the timeout", () => {
+    const { result, onPause } = setup();
+    act(() => result.current.start("15"));
+
+    // The system clock jumps (sleep) without the paused timers having fired.
+    act(() => vi.setSystemTime(Date.now() + 16 * 60_000));
+    expect(onPause).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(30_000));
+
+    expect(onPause).toHaveBeenCalledTimes(1);
+    expect(result.current.label).toBeNull();
+  });
+
+  it("expires as soon as the window becomes visible or focused after a sleep", () => {
+    const { result, onPause } = setup();
+    act(() => result.current.start("15"));
+    act(() => vi.setSystemTime(Date.now() + 20 * 60_000));
+
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(onPause).toHaveBeenCalledTimes(1);
+    expect(result.current.label).toBeNull();
+
+    act(() => result.current.start("15"));
+    act(() => vi.setSystemTime(Date.now() + 20 * 60_000));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(onPause).toHaveBeenCalledTimes(2);
+  });
+
   it("can be cancelled before it runs out", () => {
     const { result, onPause } = setup();
     act(() => result.current.start("30"));

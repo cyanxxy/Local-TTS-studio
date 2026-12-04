@@ -159,6 +159,19 @@ describe("useFocusTrap", () => {
     expect(screen.getByRole("button", { name: "Anchor" })).toHaveFocus();
   });
 
+  it("ignores the Escape that cancels an IME composition", () => {
+    const onEscape = vi.fn();
+    render(<Harness onEscape={onEscape} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    fireEvent.keyDown(document, { key: "Escape", keyCode: 229 });
+    fireEvent.keyDown(document, { key: "Escape", isComposing: true });
+    expect(onEscape).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
   it("lets only the innermost of two open traps handle Escape and Tab", async () => {
     const outerEscape = vi.fn();
     const innerEscape = vi.fn();

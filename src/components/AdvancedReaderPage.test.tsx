@@ -1117,7 +1117,9 @@ describe("AdvancedReaderPage", () => {
         isPlaying: true,
       });
       // A scroll by the reader (not by auto-follow) pauses following.
-      fireEvent.scroll(screen.getByRole("document", { name: "Reading Text" }));
+      const pane = screen.getByRole("document", { name: "Reading Text" });
+      fireEvent.wheel(pane);
+      fireEvent.scroll(pane);
       const pill = screen.getByRole("button", { name: "Resume auto-follow" });
 
       // Fixed to the viewport and lifted by the measured dock height, at the

@@ -593,3 +593,53 @@ describe("reader listening profile", () => {
     expect(normalizeReaderDocumentRecord({ ...document, listening: fast }).listening?.playbackRate).toBe(2);
   });
 });
+
+describe("reader section boundaries", () => {
+  const sectionsOf = (text: string) => buildReaderSections(text, [
+    { id: "c", title: "C", order: 0, start: 0, end: text.length, level: 1 },
+  ]);
+
+  it("splits unspaced CJK text at full-width sentence enders", () => {
+    const text = "这是一个很长的句子。".repeat(1_500);
+    const sections = sectionsOf(text);
+    expect(sections.length).toBeGreaterThan(1);
+    for (const section of sections.slice(0, -1)) expect(text[section.end - 1]).toBe("。");
+  });
+
+  it("prefers a line break to a mid-line cut when there is no sentence end", () => {
+    const text = `${`${"word ".repeat(100)}\n`.repeat(60)}`;
+    const sections = sectionsOf(text);
+    expect(sections.length).toBeGreaterThan(1);
+    for (const section of sections.slice(0, -1)) expect(text[section.end - 1]).toBe("\n");
+  });
+
+  it("never cuts between the halves of a surrogate pair", () => {
+    for (const prefix of ["", "a"]) {
+      const text = prefix + "𠮷".repeat(15_000);
+      const sections = sectionsOf(text);
+      expect(sections.length).toBeGreaterThan(1);
+      for (const section of sections) {
+        const first = text.charCodeAt(section.start);
+        expect(first >= 0xdc00 && first <= 0xdfff).toBe(false);
+      }
+    }
+  });
+});
+
+describe("normalizeReaderDocumentRecord progress", () => {
+  it("derives the section from the offset when the stored section no longer contains it", () => {
+    const document = createReaderDocument({ id: "p", text: "A long legacy paragraph. ".repeat(900), now: 100 });
+    const sections = buildReaderSections(document.text, document.chapters);
+    expect(sections.length).toBeGreaterThan(2);
+    const stale = normalizeReaderDocumentRecord({
+      ...document,
+      progress: { ...document.progress, textOffset: sections[2].start + 5, sectionId: sections[0].id },
+    });
+    expect(stale.progress.sectionId).toBe(sections[2].id);
+    const fresh = normalizeReaderDocumentRecord({
+      ...document,
+      progress: { ...document.progress, textOffset: sections[1].start + 5, sectionId: sections[1].id },
+    });
+    expect(fresh.progress.sectionId).toBe(sections[1].id);
+  });
+});

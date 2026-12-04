@@ -122,12 +122,35 @@ export function useReaderSleepTimer({
   });
 
   useEffect(() => {
-    if (timer.endsAt === null) return;
-    const timeout = window.setTimeout(() => expire(), Math.max(0, timer.endsAt - Date.now()));
-    const tick = window.setInterval(() => setNow(Date.now()), LABEL_TICK_MS);
+    const endsAt = timer.endsAt;
+    if (endsAt === null) return;
+    let expired = false;
+    const fire = () => {
+      if (expired) return;
+      expired = true;
+      expire();
+    };
+    // Chromium pauses timers while the machine sleeps, so the timeout alone can
+    // fire long after the deadline or not at all until something wakes it. The
+    // wall clock is the truth: every tick and every return to the window
+    // re-checks it.
+    const check = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= endsAt) fire();
+    };
+    const timeout = window.setTimeout(fire, Math.max(0, endsAt - Date.now()));
+    const tick = window.setInterval(check, LABEL_TICK_MS);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", check);
     return () => {
       window.clearTimeout(timeout);
       window.clearInterval(tick);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", check);
     };
   }, [timer.endsAt]);
 

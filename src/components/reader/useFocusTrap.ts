@@ -106,6 +106,8 @@ export function useFocusTrap(
       // dropdown closing itself) has dismissed the topmost thing on screen.
       if (event.key === "Escape" && event.defaultPrevented) return;
       if (event.key === "Escape") {
+        // Escape cancelling an IME composition is not a request to close.
+        if (event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         escape();
         return;

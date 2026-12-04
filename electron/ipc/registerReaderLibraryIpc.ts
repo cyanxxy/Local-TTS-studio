@@ -22,6 +22,12 @@ export const READER_LIBRARY_QUIT_BUDGET_MS = READER_LIBRARY_FLUSH_TIMEOUT_MS + R
 // quit as expected rather than as a failure.
 const READER_LIBRARY_SHUTTING_DOWN_MESSAGE = "Reader library is shutting down.";
 
+// A worker that dies is not restarted on every call: a database that cannot open
+// would otherwise spawn, fail and respawn a thread per request. Calls fail fast
+// with the last failure until the delay passes, and each repeat doubles it.
+const READER_LIBRARY_RESTART_DELAY_MS = 5_000;
+const READER_LIBRARY_MAX_RESTART_DELAY_MS = 60_000;
+
 export interface ReaderLibraryIpcOptions {
   /** The compiled SQLite worker script. */
   workerPath: string;
@@ -58,15 +64,34 @@ export function registerReaderLibraryIpc(
   // keep working after the local runtime has already been told to stop.
   let readerLibraryShuttingDown = false;
   const pendingReaderLibraryFlushes = new Map<string, () => void>();
+  let consecutiveFailures = 0;
+  let retryNotBefore = 0;
+  let lastFailure: Error | null = null;
 
   function getReaderLibraryWorker(): ReaderLibraryWorkerClient {
     if (readerLibraryShuttingDown) throw new Error(READER_LIBRARY_SHUTTING_DOWN_MESSAGE);
     if (readerLibraryWorker) return readerLibraryWorker;
+    if (lastFailure && Date.now() < retryNotBefore) {
+      throw new Error(`Reader library worker is unavailable: ${lastFailure.message}`);
+    }
+    const startedAt = Date.now();
     const worker = new ReaderLibraryWorkerClient(
       workerPath,
       databasePath(),
-      () => {
+      (failure) => {
+        // Runs when the worker crashes, before its "exit" event, so a request
+        // that arrives in between is not handed the dead one.
         if (readerLibraryWorker === worker) readerLibraryWorker = null;
+        if (!failure || readerLibraryShuttingDown) return;
+        const now = Date.now();
+        // A worker that ran a while before it died is a new incident, not a loop.
+        if (now - startedAt > READER_LIBRARY_MAX_RESTART_DELAY_MS) consecutiveFailures = 0;
+        consecutiveFailures += 1;
+        lastFailure = failure;
+        retryNotBefore = now + Math.min(
+          READER_LIBRARY_RESTART_DELAY_MS * 2 ** (consecutiveFailures - 1),
+          READER_LIBRARY_MAX_RESTART_DELAY_MS,
+        );
       },
     );
     readerLibraryWorker = worker;
@@ -105,10 +130,14 @@ export function registerReaderLibraryIpc(
         resolve();
       }
     }));
+    let timeout: NodeJS.Timeout | undefined;
     return Promise.race([
       Promise.all(acknowledgements).then(() => undefined),
-      new Promise<void>((resolve) => { setTimeout(resolve, READER_LIBRARY_FLUSH_TIMEOUT_MS); }),
-    ]).then(() => {
+      new Promise<void>((resolve) => { timeout = setTimeout(resolve, READER_LIBRARY_FLUSH_TIMEOUT_MS); }),
+    ]).finally(() => {
+      // Left running, the timer would hold the quit for the full timeout even
+      // when every window had already answered.
+      clearTimeout(timeout);
       pendingReaderLibraryFlushes.clear();
     });
   }

@@ -5,6 +5,7 @@ import {
   deriveDocumentTitle,
   isReaderDocumentCover,
   normalizeReaderText,
+  normalizeReaderTextFragment,
   READER_COVER_MAX_DATA_URL_CHARS,
   type ReaderChapter,
   type ReaderDocumentCover,
@@ -70,17 +71,34 @@ interface ExtractedSection {
   text: string;
 }
 
+/**
+ * The output is a fixed point of `normalizeReaderText`: chapter offsets are
+ * measured on cleaned sections, so normalization must not move them later.
+ */
 function cleanText(value: string): string {
   return value
+    .replace(/\r\n?/g, "\n")
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+/g, " ")
-    .replace(/\n[ \t]+/g, "\n")
+    .replace(/ ?\n ?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
 function fileStem(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Untitled document";
+}
+
+/**
+ * Parses an EPUB content document as XHTML first: the HTML parser reads a
+ * self-closed `<title/>` or `<script/>` as an open tag and swallows the rest of
+ * the page into it. Documents that are not well-formed XML (such as one using
+ * `&nbsp;` without a DTD) fall back to the forgiving HTML parser.
+ */
+function parseXhtmlChapter(markup: string): Document {
+  const strict = new DOMParser().parseFromString(markup, "application/xhtml+xml");
+  if (!strict.querySelector("parsererror") && strict.getElementsByTagNameNS("*", "body").length > 0) return strict;
+  return parseMarkup(markup, "text/html");
 }
 
 function parseMarkup(markup: string, contentType: DOMParserSupportedType): Document {
@@ -268,11 +286,22 @@ function epubNavigationLabels(
   if (!bytes) return labels;
 
   const document = parseMarkup(strFromU8(bytes), "text/html");
-  for (const link of document.querySelectorAll("nav a[href], a[href]")) {
+  // Only the table of contents: the landmarks and page-list navs link to the
+  // same files with labels such as "Cover" or "Start of content".
+  const navs = [...document.querySelectorAll("nav")];
+  const toc = navs.find((nav) => {
+    const type = nav.getAttribute("epub:type") ?? nav.getAttributeNS("http://www.idpf.org/2007/ops", "type") ?? "";
+    return type.split(/\s+/).includes("toc") || nav.getAttribute("role") === "doc-toc";
+  });
+  const scope = toc ?? navs[0];
+  const links = scope ? scope.querySelectorAll("a[href]") : document.querySelectorAll("a[href]");
+  for (const link of links) {
     const href = link.getAttribute("href");
     const label = singleLine(link.textContent ?? "");
     if (!href || !label) continue;
-    labels.set(zipPath(navPath, href.split("#")[0]), label.slice(0, 160));
+    const path = zipPath(navPath, href.split("#")[0]);
+    // A file linked from several entries keeps its first (outermost) label.
+    if (!labels.has(path)) labels.set(path, label.slice(0, 160));
   }
   return labels;
 }
@@ -464,11 +493,13 @@ export function parseEpubDocument(bytes: Uint8Array, fileName: string): ReaderDo
     const contentPath = zipPath(opfPath, item.href);
     const contentBytes = findZipEntry(files, contentPath);
     if (!contentBytes) continue;
-    const contentDocument = parseMarkup(strFromU8(contentBytes), "text/html");
+    const contentDocument = parseXhtmlChapter(strFromU8(contentBytes));
     const fallbackTitle = navigationLabels.get(contentPath)
       || singleLine(contentDocument.querySelector("title")?.textContent ?? "")
       || `Chapter ${sections.length + 1}`;
-    const extracted = extractSections(contentDocument.body, fallbackTitle);
+    const body = contentDocument.body ?? contentDocument.getElementsByTagNameNS("*", "body")[0];
+    if (!body) continue;
+    const extracted = extractSections(body, fallbackTitle);
     if (extracted.length === 0) continue;
     if (extracted.length === 1) extracted[0].title = fallbackTitle;
     sections.push(...extracted);
@@ -491,7 +522,22 @@ export function parseEpubDocument(bytes: Uint8Array, fileName: string): ReaderDo
   });
 }
 
+function parsePlainTextUrlDocument(payload: RemoteDocumentPayload): ReaderDocumentRecord {
+  assertReaderTextLimit(payload.html);
+  const hostname = new URL(payload.finalUrl).hostname;
+  return createReaderDocument({
+    title: deriveDocumentTitle(payload.html, hostname),
+    sourceType: "url",
+    sourceName: hostname,
+    sourceUrl: payload.finalUrl,
+    text: payload.html,
+  });
+}
+
 export function parseHtmlReaderDocument(payload: RemoteDocumentPayload): ReaderDocumentRecord {
+  // Plain text has no markup to extract, and the HTML path would collapse its
+  // paragraph breaks into one block.
+  if (/^\s*text\/plain\b/i.test(payload.contentType)) return parsePlainTextUrlDocument(payload);
   const sourceDocument = parseMarkup(payload.html, "text/html");
   // Read before Readability, which rewrites the document in place.
   const declaredLanguage = sourceDocument.documentElement.getAttribute("lang") ?? "";
@@ -522,6 +568,44 @@ export function parseHtmlReaderDocument(payload: RemoteDocumentPayload): ReaderD
   });
 }
 
+/** Rejects media, archives, PDFs and other types that are not text or markup. */
+function assertReadableContentType(contentType: string): void {
+  const mime = contentType.split(";")[0].trim().toLowerCase();
+  if (!mime) return;
+  const readableApplication = mime === "application/xml" || mime === "application/json"
+    || mime.endsWith("+xml") || mime.endsWith("+json");
+  if (
+    /^(?:image|audio|video|font)\//.test(mime)
+    || (mime.startsWith("application/") && !readableApplication)
+  ) {
+    throw new Error(`This URL serves ${mime}, which can't be imported as text. Open the file directly instead.`);
+  }
+}
+
+function charsetLabel(contentType: string): string | null {
+  return contentType.match(/;\s*charset\s*=\s*["']?\s*([^\s;"']+)/i)?.[1] ?? null;
+}
+
+/**
+ * Decodes a response body with the charset its Content-Type declares, else the
+ * one a `<meta>` tag in the first 2 KB declares, else UTF-8. An unknown label
+ * falls back to UTF-8 rather than failing the import.
+ */
+function decodeResponseText(bytes: Uint8Array, contentType: string): string {
+  let label = charsetLabel(contentType);
+  if (!label) {
+    const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
+    label = head.match(/<meta\s[^>]*?charset\s*=\s*["']?\s*([^\s"'>;/]+)/i)?.[1] ?? null;
+    // A page whose own ASCII-readable markup declares UTF-16 is really UTF-8.
+    if (label && /^utf-?16/i.test(label)) label = "utf-8";
+  }
+  try {
+    return new TextDecoder(label ?? "utf-8").decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
 export async function fetchRemoteDocument(
   input: string,
   fetcher: typeof fetch = fetch,
@@ -548,13 +632,15 @@ export async function fetchRemoteDocument(
     if (Number.isFinite(length) && length > MAX_URL_BYTES) {
       throw new Error("The page is too large to import (10 MB limit).");
     }
-    const html = await response.text();
-    if (new Blob([html]).size > MAX_URL_BYTES) throw new Error("The page is too large to import (10 MB limit).");
+    const contentType = response.headers.get("content-type") ?? "text/html";
+    assertReadableContentType(contentType);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_URL_BYTES) throw new Error("The page is too large to import (10 MB limit).");
     return {
       requestedUrl: url.toString(),
       finalUrl: response.url || url.toString(),
-      contentType: response.headers.get("content-type") ?? "text/html",
-      html,
+      contentType,
+      html: decodeResponseText(bytes, contentType),
     };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -567,18 +653,36 @@ export async function fetchRemoteDocument(
   }
 }
 
-/** Strips inline Markdown syntax so neither the page nor the voice sees it. */
+/**
+ * Strips inline Markdown syntax so neither the page nor the voice sees it.
+ * Each span stops at the next opener of its own kind (or at a bracket), so an
+ * unclosed opener fails after a few characters instead of rescanning the rest
+ * of a long line from every position (quadratic backtracking on pasted text).
+ */
 function stripInlineMarkdown(line: string): string {
   return line
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-    .replace(/<(https?:\/\/[^>\s]+)>/g, "$1")
+    .replace(/!\[([^\][]*)\]\([^)[]*\)/g, "$1")
+    .replace(/\[([^\][]+)\]\([^)[]*\)/g, "$1")
+    .replace(/\[([^\][]+)\]\[[^\][]*\]/g, "$1")
+    .replace(/<(https?:\/\/[^<>\s]+)>/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/(\*\*|__)(?=\S)((?:(?!\1).)+?)(?<=\S)\1/g, "$2")
     .replace(/(^|[^\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?!\w)/g, "$1$2")
     .replace(/(^|[^\w_])_(?=\S)([^_]+?)(?<=\S)_(?!\w)/g, "$1$2")
-    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1");
+    .replace(/~~(?=\S)((?:(?!~~).)+?)(?<=\S)~~/g, "$1");
+}
+
+// Leading YAML metadata (Jekyll, Hugo, Obsidian) is not prose. It must open the
+// file and its first key must look like YAML, so a document that merely starts
+// with a horizontal rule is left alone.
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\n((?:[\w.-]+[ \t]*:|#)[^\n]*(?:\n[\s\S]*?)?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/;
+
+function splitFrontMatter(raw: string): { body: string; title: string } {
+  const match = raw.match(FRONT_MATTER);
+  if (!match) return { body: raw, title: "" };
+  const value = match[1].match(/^title[ \t]*:[ \t]*(.+?)[ \t]*$/m)?.[1] ?? "";
+  const title = value.replace(/^(["'])(.*)\1$/, "$2").trim();
+  return { body: raw.slice(match[0].length), title };
 }
 
 interface MarkdownHeading {
@@ -593,13 +697,14 @@ interface MarkdownHeading {
  * one-line first page.
  */
 export function parseMarkdownReaderDocument(raw: string, fileName: string): ReaderDocumentRecord {
+  const { body, title: frontMatterTitle } = splitFrontMatter(raw.replace(/\r\n?/g, "\n"));
   const output: string[] = [];
   const headings: MarkdownHeading[] = [];
   // Output line index of each heading, parallel to `headings`.
   const headingLines: number[] = [];
   let fence: string | null = null;
 
-  for (const line of raw.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const line of body.split("\n")) {
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1][0];
@@ -656,26 +761,44 @@ export function parseMarkdownReaderDocument(raw: string, fileName: string): Read
     output.splice(firstHeadingLine, 1);
     headings.shift();
     headingLines.shift();
+    // Every later heading moved up one line.
+    for (let index = 0; index < headingLines.length; index += 1) headingLines[index] -= 1;
   }
 
   const plain = output.join("\n");
   assertReaderTextLimit(plain);
   const text = normalizeReaderText(plain);
-  const documentTitle = title || deriveDocumentTitle(text, fileStem(fileName));
+  const documentTitle = title || frontMatterTitle || deriveDocumentTitle(text, fileStem(fileName));
 
-  // Offsets are only final after normalization, so headings are located in
-  // the normalized text, in order, one line at a time.
-  const chapters: ReaderChapter[] = [];
-  let cursor = 0;
-  let headingIndex = 0;
-  for (const line of text.split("\n")) {
-    const heading = headings[headingIndex];
-    if (heading && line.trim() === heading.title) {
-      chapters.push({ id: "", title: heading.title, order: chapters.length, start: cursor, end: cursor, level: heading.level });
-      headingIndex += 1;
-    }
-    cursor += line.length + 1;
+  // Normalization only deletes characters (trailing blanks, surplus newlines,
+  // outer whitespace), and a heading line starts right after a newline, so
+  // each heading's final offset is the normalized length of everything before
+  // it. Placing chapters by line index keeps a body line or fenced code line
+  // that repeats a heading's text from being mistaken for the heading.
+  const lineStarts: number[] = [];
+  let lineStart = 0;
+  for (const line of output) {
+    lineStarts.push(lineStart);
+    lineStart += line.length + 1;
   }
+  const chapters: ReaderChapter[] = [];
+  let previousStart = 0;
+  let normalizedStart = 0;
+  let leadingTrim = 0;
+  headings.forEach((heading, index) => {
+    const segment = normalizeReaderTextFragment(plain.slice(previousStart, lineStarts[headingLines[index]]));
+    if (index === 0) leadingTrim = segment.length - segment.trimStart().length;
+    normalizedStart += segment.length;
+    previousStart = lineStarts[headingLines[index]];
+    chapters.push({
+      id: "",
+      title: heading.title,
+      order: index,
+      start: Math.max(0, normalizedStart - leadingTrim),
+      end: 0,
+      level: heading.level,
+    });
+  });
   if (chapters.length > 0 && text.slice(0, chapters[0].start).trim()) {
     chapters.unshift({ id: "", title: "Introduction", order: 0, start: 0, end: 0, level: 1 });
   }

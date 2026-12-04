@@ -103,6 +103,79 @@ function installDeferredDesktopBridge() {
   };
 }
 
+// A desktop bridge with two books, whose writes and deletes can be held or
+// failed and are logged in the order they reach storage.
+function installTwoBookBridge() {
+  const first = createReaderDocument({ id: "book-a", text: "The first book.", now: 200 });
+  const second = createReaderDocument({ id: "book-b", text: "The second book.", now: 100 });
+  const log: string[] = [];
+  const held: Array<() => void> = [];
+  const control = { holdDocumentSaves: false, holdAudioSaves: false, deleteError: null as Error | null };
+  const hold = () => new Promise<void>((resolve) => { held.push(resolve); });
+  let flushListener: (() => Promise<void> | void) | null = null;
+  const deleteDocument = vi.fn(async (id: string) => {
+    log.push(`delete:${id}`);
+    if (control.deleteError) throw control.deleteError;
+  });
+  const setActiveDocumentId = vi.fn(async () => undefined);
+  const saveAudio = vi.fn(async () => {
+    log.push("audio");
+    if (control.holdAudioSaves) await hold();
+  });
+  window.electron = {
+    isElectron: true,
+    readerLibrary: {
+      listDocuments: vi.fn(async () => [first, second]),
+      getDocument: vi.fn(async () => first),
+      saveDocument: vi.fn(async (document: unknown) => {
+        log.push(`save:${(document as { id: string }).id}`);
+        if (control.holdDocumentSaves) await hold();
+      }),
+      deleteDocument,
+      getActiveDocumentId: vi.fn(async () => first.id),
+      setActiveDocumentId,
+      saveAudio,
+      getAudio: vi.fn(async () => null),
+      deleteAudio: vi.fn(async () => undefined),
+      subscribeFlushRequests: (listener) => {
+        flushListener = listener;
+        return () => {
+          if (flushListener === listener) flushListener = null;
+        };
+      },
+    },
+  };
+  return {
+    control,
+    log,
+    deleteDocument,
+    setActiveDocumentId,
+    saveAudio,
+    requestFlush: () => Promise.resolve(flushListener?.()),
+    release: () => {
+      while (held.length > 0) held.pop()!();
+    },
+  };
+}
+
+function bookAudio(documentId: string): CachedReaderAudio {
+  const audio = new Float32Array([0.25]).buffer;
+  return {
+    cacheKey: createReaderAudioCacheKey(documentId, "s0"),
+    documentId,
+    chapterId: "chapter-1",
+    sectionId: "s0",
+    signature: "s0",
+    chunks: [{ audio, samplingRate: 24_000, text: "s0", index: 0, total: 1 }],
+    byteLength: audio.byteLength,
+    currentTime: 0,
+    playbackRate: 1,
+    synthesisComplete: true,
+    totalDuration: 1,
+    updatedAt: 1,
+  };
+}
+
 describe("useReaderLibrary", () => {
   beforeEach(async () => {
     delete window.electron;
@@ -542,6 +615,124 @@ describe("useReaderLibrary", () => {
 
     expect(result.current.activeDocument?.id).toBe(originalId);
     expect(result.current.documents.map((document) => document.id)).toEqual([originalId]);
+  });
+
+  describe("deleting a book", () => {
+    it("switches to another book at once, and persists the switch once the delete lands", async () => {
+      const bridge = installTwoBookBridge();
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.activeDocument?.id).toBe("book-a");
+
+      await act(async () => result.current.deleteDocument("book-a"));
+
+      expect(result.current.documents.map((document) => document.id)).toEqual(["book-b"]);
+      expect(result.current.activeDocument?.id).toBe("book-b");
+      expect(bridge.setActiveDocumentId).toHaveBeenCalledWith("book-b");
+    });
+
+    it("brings the book back, and the Reader with it, when storage refuses the delete", async () => {
+      const bridge = installTwoBookBridge();
+      bridge.control.deleteError = new Error("disk full");
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let failure: unknown = null;
+      await act(async () => {
+        await result.current.deleteDocument("book-a").catch((cause: unknown) => { failure = cause; });
+      });
+
+      expect(failure).toEqual(new Error("disk full"));
+      expect(result.current.documents.map((document) => document.id).sort()).toEqual(["book-a", "book-b"]);
+      expect(result.current.activeDocument?.id).toBe("book-a");
+      expect(bridge.setActiveDocumentId).not.toHaveBeenCalled();
+    });
+
+    it("never leaves the Reader blank while the delete is still running", async () => {
+      const bridge = installTwoBookBridge();
+      bridge.control.holdDocumentSaves = true;
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      act(() => result.current.addBookmark({ label: "x", textOffset: 0, positionSec: 0 }));
+
+      let deletion: Promise<void> = Promise.resolve();
+      act(() => { deletion = result.current.deleteDocument("book-a"); });
+      expect(result.current.activeDocument?.id).toBe("book-b");
+      expect(bridge.deleteDocument).not.toHaveBeenCalled();
+
+      bridge.release();
+      await act(async () => deletion);
+      expect(bridge.deleteDocument).toHaveBeenCalledWith("book-a");
+    });
+
+    it("does not let a save queued behind an earlier one write the book back after the delete", async () => {
+      const bridge = installTwoBookBridge();
+      bridge.control.holdDocumentSaves = true;
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      // The first save is under way, the second waits behind it.
+      act(() => {
+        result.current.addBookmark({ label: "one", textOffset: 0, positionSec: 0 });
+        result.current.addBookmark({ label: "two", textOffset: 1, positionSec: 0 });
+      });
+      expect(bridge.log.filter((entry) => entry === "save:book-a")).toHaveLength(1);
+
+      let deletion: Promise<void> = Promise.resolve();
+      act(() => { deletion = result.current.deleteDocument("book-a"); });
+      bridge.release();
+      await act(async () => deletion);
+      await act(async () => { bridge.release(); await Promise.resolve(); });
+
+      expect(bridge.log.filter((entry) => entry.endsWith("book-a"))).toEqual(["save:book-a", "delete:book-a"]);
+    });
+
+    it("drops audio saved for a book after it was deleted", async () => {
+      const bridge = installTwoBookBridge();
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => result.current.deleteDocument("book-a"));
+
+      await act(async () => result.current.saveAudio(bookAudio("book-a")));
+
+      expect(bridge.saveAudio).not.toHaveBeenCalled();
+      expect(await result.current.loadAudio("book-a", "s0")).toBeNull();
+    });
+  });
+
+  describe("flushing Reader audio", () => {
+    it("runs registered flush handlers on a desktop flush request and waits for the audio they save", async () => {
+      const bridge = installTwoBookBridge();
+      bridge.control.holdAudioSaves = true;
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const handler = vi.fn(() => { void result.current.saveAudio(bookAudio("book-b")); });
+      result.current.registerFlushHandler(handler);
+
+      const acknowledged = vi.fn();
+      void bridge.requestFlush().then(acknowledged);
+      await waitFor(() => expect(bridge.saveAudio).toHaveBeenCalledTimes(1));
+      expect(handler).toHaveBeenCalledTimes(1);
+      await act(async () => { await Promise.resolve(); });
+      expect(acknowledged).not.toHaveBeenCalled();
+
+      bridge.release();
+      await waitFor(() => expect(acknowledged).toHaveBeenCalledTimes(1));
+    });
+
+    it("runs handlers when the page is hidden, and not once they are unregistered", async () => {
+      installTwoBookBridge();
+      const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const handler = vi.fn();
+      const unregister = result.current.registerFlushHandler(handler);
+
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      unregister();
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("evicts memory audio by last use instead of original write time", async () => {

@@ -274,9 +274,12 @@ export function AdvancedReaderPage({
   const selectedDesktopModel = desktopModelOptions.find((option) => option.selected);
   const browserModelState: ModelState = modelStates?.[activeModel]
     ?? (activeModel === "supertonic" ? supertonicState : kokoroState);
-  const activeModelState = selectedDesktopModel
-    ? { ready: modelReady, error: modelError }
-    : browserModelState;
+  const hasDesktopModel = selectedDesktopModel !== undefined;
+  // A fresh object per render would defeat the memoised voice menu.
+  const activeModelState = useMemo(
+    () => (hasDesktopModel ? { ready: modelReady, error: modelError } : browserModelState),
+    [browserModelState, hasDesktopModel, modelError, modelReady],
+  );
   const activeModelLabel = selectedDesktopModel?.label ?? getEngine(activeModel).label;
   const activeVoiceLabel = selectedDesktopModel
     ? desktopVoiceLabel ?? selectedDesktopModel.label

@@ -226,7 +226,7 @@ const DocumentCard = memo(function DocumentCard({
   );
 });
 
-export function ReaderLibrarySidebar({
+export const ReaderLibrarySidebar = memo(function ReaderLibrarySidebar({
   open,
   documents,
   activeDocument,
@@ -269,11 +269,17 @@ export function ReaderLibrarySidebar({
   const onOpenDocumentRef = useRef(onOpenDocument);
   const onDeleteDocumentRef = useRef(onDeleteDocument);
   const onUpdateMetadataRef = useRef(onUpdateMetadata);
+  const onUpdateNoteRef = useRef(onUpdateNote);
+  // Note edits typed but not yet saved (the textareas are uncontrolled and
+  // save on blur). Removing a focused element fires no blur, so closing the
+  // drawer or switching tab would otherwise lose them.
+  const noteEditsRef = useRef(new Map<string, { value: string; original: string }>());
   useEffect(() => {
     onCloseRef.current = onClose;
     onOpenDocumentRef.current = onOpenDocument;
     onDeleteDocumentRef.current = onDeleteDocument;
     onUpdateMetadataRef.current = onUpdateMetadata;
+    onUpdateNoteRef.current = onUpdateNote;
   });
   const tabsId = useId();
   const activeDocumentId = activeDocument?.id ?? "";
@@ -324,14 +330,34 @@ export function ReaderLibrarySidebar({
     setTitleDraft(null);
     setAuthorDraft(null);
   }, []);
+  const flushNoteEdits = useCallback(() => {
+    const edits = noteEditsRef.current;
+    if (edits.size === 0) return;
+    const pending = [...edits];
+    edits.clear();
+    for (const [id, edit] of pending) {
+      const value = edit.value.trim();
+      if (value !== edit.original) onUpdateNoteRef.current(id, value);
+    }
+  }, []);
   const handleClose = useCallback(() => {
     flushMetadataDrafts();
+    flushNoteEdits();
     onCloseRef.current();
-  }, [flushMetadataDrafts]);
+  }, [flushMetadataDrafts, flushNoteEdits]);
   const handleTabChange = useCallback((nextTab: ReaderSidebarTab) => {
-    if (nextTab !== tab) flushMetadataDrafts();
+    if (nextTab !== tab) {
+      flushMetadataDrafts();
+      flushNoteEdits();
+    }
     onTabChange(nextTab);
-  }, [flushMetadataDrafts, onTabChange, tab]);
+  }, [flushMetadataDrafts, flushNoteEdits, onTabChange, tab]);
+  // The parent can also close the drawer or leave the notes tab on its own,
+  // and the whole sidebar can unmount; either way pending edits are saved.
+  useEffect(() => {
+    if (!open || tab !== "notes") flushNoteEdits();
+  }, [flushNoteEdits, open, tab]);
+  useEffect(() => flushNoteEdits, [flushNoteEdits]);
   const handleOpenDocument = useCallback((id: string) => {
     setContentsQuery("");
     onOpenDocumentRef.current(id);
@@ -676,6 +702,15 @@ export function ReaderLibrarySidebar({
                   type="search"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    // Escape in a filled search field clears it, like a native
+                    // search box; the drawer stays open. Marking the event
+                    // handled keeps the focus trap from closing the drawer.
+                    if (event.key !== "Escape" || !event.currentTarget.value) return;
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    setSearchQuery("");
+                  }}
                   placeholder="Search this document"
                   className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted"
                 />
@@ -847,12 +882,17 @@ export function ReaderLibrarySidebar({
                     </blockquote>
                   )}
                   {/* Uncontrolled on purpose: committing per keystroke churns
-                      persistence, so the note is saved once on blur. */}
+                      persistence, so the note is saved once on blur (or when
+                      the drawer closes, via noteEditsRef). */}
                   <textarea
                     key={`${note.id}-${note.updatedAt}`}
                     aria-label="Edit note"
                     defaultValue={note.text}
+                    onChange={(event) => {
+                      noteEditsRef.current.set(note.id, { value: event.target.value, original: note.text });
+                    }}
                     onBlur={(event) => {
+                      noteEditsRef.current.delete(note.id);
                       const value = event.target.value.trim();
                       if (value !== note.text) onUpdateNote(note.id, value);
                     }}
@@ -860,7 +900,10 @@ export function ReaderLibrarySidebar({
                   />
                   <button
                     type="button"
-                    onClick={() => onRemoveNote(note.id)}
+                    onClick={() => {
+                      noteEditsRef.current.delete(note.id);
+                      onRemoveNote(note.id);
+                    }}
                     className="mt-1 text-2xs text-text-muted hover:text-danger"
                   >
                     Delete note
@@ -873,4 +916,4 @@ export function ReaderLibrarySidebar({
       </div>
     </>
   );
-}
+});

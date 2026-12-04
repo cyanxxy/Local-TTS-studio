@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -13,6 +14,22 @@ const FOLLOW_BAND_BOTTOM = 0.62;
 /** How long scroll events after our own scroll are not treated as the user's. */
 const INSTANT_SCROLL_GRACE_MS = 120;
 const SMOOTH_SCROLL_GRACE_MS = 800;
+/**
+ * A scroll event counts as the user's only when it follows one of their
+ * inputs this closely. Reflows (a resize, a text-size change) and our own
+ * jumps scroll the pane too, and must not pause auto-follow.
+ */
+const USER_SCROLL_INTENT_MS = 1000;
+/** Keys that scroll a focused pane, as opposed to the arrows that turn pages. */
+const SCROLL_KEYS: ReadonlySet<string> = new Set([
+  "PageUp",
+  "PageDown",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  " ",
+]);
 
 function prefersReducedMotion(): boolean {
   if (document.documentElement.dataset.motion === "reduced") return true;
@@ -58,9 +75,11 @@ export interface ReaderAutoFollow {
 /**
  * Auto-follow hands control back the moment the user scrolls during playback,
  * and stays paused until they resume it deliberately (pill, jump, or replay).
- * Our own scrolls open a short grace window instead of a one-shot flag: a
- * smooth scroll fires many `scroll` events, and a flag left armed by a no-op
- * scroll would swallow the user's next real one.
+ * "The user scrolls" is read from their input (wheel, touch, the scrollbar,
+ * scrolling keys) rather than inferred from `scroll` events alone, which
+ * reflows and our own scrolls fire too. Our own scrolls open a short grace
+ * window in which only input newer than the scroll counts: a smooth scroll
+ * fires many `scroll` events, and the user's wheel right after one must still win.
  */
 export function useReaderAutoFollow({
   scope,
@@ -90,17 +109,29 @@ export function useReaderAutoFollow({
   }
   const followPaused = followState.pausedScope !== null && followState.pausedScope === scope;
   const programmaticScrollUntilRef = useRef(0);
+  const programmaticScrollStartedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const userIntentAtRef = useRef(Number.NEGATIVE_INFINITY);
   // Cross-section jumps land after the new section's text renders; this holds
   // the document offset to scroll to once that happens.
   const pendingScrollOffsetRef = useRef<number | null>(null);
 
   const handleScroll = useCallback(() => {
-    if (performance.now() < programmaticScrollUntilRef.current) return;
     if (!isPlaying || !hasAudio) return;
+    const now = performance.now();
+    const intentAt = userIntentAtRef.current;
+    if (now - intentAt > USER_SCROLL_INTENT_MS) return;
+    // Input from before our own scroll began does not own that scroll's events.
+    if (now < programmaticScrollUntilRef.current && intentAt < programmaticScrollStartedAtRef.current) return;
     setFollowState((current) => (
       current.pausedScope === scope ? current : { ...current, pausedScope: scope }
     ));
   }, [hasAudio, isPlaying, scope]);
+
+  const startProgrammaticScroll = useCallback((graceMs: number) => {
+    const now = performance.now();
+    programmaticScrollStartedAtRef.current = now;
+    programmaticScrollUntilRef.current = now + graceMs;
+  }, []);
 
   const release = useCallback(() => {
     setFollowState((current) => (
@@ -126,11 +157,10 @@ export function useReaderAutoFollow({
     const nextTop = Math.max(0, scroller.scrollTop + markerTop - lead);
     if (Math.abs(scroller.scrollTop - nextTop) < 1) return;
     const smooth = !recenter && !prefersReducedMotion() && typeof scroller.scrollTo === "function";
-    programmaticScrollUntilRef.current = performance.now()
-      + (smooth ? SMOOTH_SCROLL_GRACE_MS : INSTANT_SCROLL_GRACE_MS);
+    startProgrammaticScroll(smooth ? SMOOTH_SCROLL_GRACE_MS : INSTANT_SCROLL_GRACE_MS);
     if (smooth) scroller.scrollTo({ top: nextTop, behavior: "smooth" });
     else scroller.scrollTop = nextTop;
-  }, [scrollerRef]);
+  }, [scrollerRef, startProgrammaticScroll]);
 
   const resume = useCallback(() => {
     release();
@@ -175,9 +205,9 @@ export function useReaderAutoFollow({
       scroller.scrollTop + anchorRect.top - scroller.getBoundingClientRect().top - lead,
     );
     if (Math.abs(scroller.scrollTop - nextTop) < 1) return;
-    programmaticScrollUntilRef.current = performance.now() + INSTANT_SCROLL_GRACE_MS;
+    startProgrammaticScroll(INSTANT_SCROLL_GRACE_MS);
     scroller.scrollTop = nextTop;
-  }, [articleRef, scrollerRef]);
+  }, [articleRef, scrollerRef, startProgrammaticScroll]);
 
   const scrollAfterSectionChange = useCallback((documentOffset: number) => {
     pendingScrollOffsetRef.current = documentOffset;
@@ -189,6 +219,9 @@ export function useReaderAutoFollow({
     if (editing) return;
     // A grace window opened just before this section change has nothing left to cover.
     programmaticScrollUntilRef.current = 0;
+    // Whatever the user did before the section changed does not own the reset
+    // scroll below.
+    userIntentAtRef.current = Number.NEGATIVE_INFINITY;
     const pending = pendingScrollOffsetRef.current;
     pendingScrollOffsetRef.current = null;
     if (pending !== null && sectionStart !== null && pending >= sectionStart) {
@@ -201,6 +234,34 @@ export function useReaderAutoFollow({
   useLayoutEffect(() => {
     showSection();
   }, [documentId, sectionId, editing]);
+
+  // The inputs that scroll the pane. Listening here (not in the pane) keeps
+  // the decision beside the scroll handler that consumes it.
+  useEffect(() => {
+    if (editing) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const markIntent = () => {
+      userIntentAtRef.current = performance.now();
+    };
+    const markKeyIntent = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) markIntent();
+    };
+    const passive = { passive: true } as const;
+    scroller.addEventListener("wheel", markIntent, passive);
+    scroller.addEventListener("touchstart", markIntent, passive);
+    scroller.addEventListener("touchmove", markIntent, passive);
+    // Also lands on the scrollbar, which belongs to the scroller itself.
+    scroller.addEventListener("pointerdown", markIntent, passive);
+    scroller.addEventListener("keydown", markKeyIntent);
+    return () => {
+      scroller.removeEventListener("wheel", markIntent);
+      scroller.removeEventListener("touchstart", markIntent);
+      scroller.removeEventListener("touchmove", markIntent);
+      scroller.removeEventListener("pointerdown", markIntent);
+      scroller.removeEventListener("keydown", markKeyIntent);
+    };
+  }, [editing, scrollerRef]);
 
   return {
     followPaused,

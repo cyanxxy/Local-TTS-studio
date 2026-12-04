@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useMemo } from "react";
 import { useReaderMediaSession } from "../hooks/useReaderMediaSession";
 import type { ReaderLookaheadStatus } from "../hooks/useReaderLookahead";
 import { getEngine, surfaceEngineVoiceLabel } from "../models/registry";
@@ -32,6 +32,29 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
   const { states: browserStates } = engines.browser;
   const { kokoro: kokoroState, supertonic: supertonicState } = browserStates;
   const readerEngine = getEngine(reader.engineId);
+  // The session object is rebuilt on every playback tick, so the settings
+  // control is memoised on the fields it actually reads. A fresh node each
+  // render would defeat ReaderVoiceMenu's memo while the popover is open.
+  const { desktopModel } = reader;
+  const { navigate } = routing;
+  const {
+    audio8Voice, changeAudio8Voice, audio8Settings, changeAudio8Sampling, audio8,
+    supertonic3Voice, supertonic3Language, changeSupertonic3Voice, changeSupertonic3Language,
+    supertonic3Seed, changeSupertonic3Seed, activeModel, chatterbox, changeChatterbox,
+    currentModelState, supertonicLanguage, changeSupertonicLanguage,
+  } = engines;
+  const desktopModelSettings = useMemo(
+    () => renderSurfaceEngineSettings(session, desktopModel),
+    // `session` itself is excluded on purpose: only the fields below are read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      desktopModel, navigate, audio8Voice, changeAudio8Voice, audio8Settings, changeAudio8Sampling,
+      audio8.cacheInfo, audio8.cacheBusy, audio8.cacheStatus, audio8.clearCache,
+      supertonic3Voice, supertonic3Language, changeSupertonic3Voice, changeSupertonic3Language,
+      supertonic3Seed, changeSupertonic3Seed, activeModel, chatterbox, changeChatterbox,
+      currentModelState, supertonicLanguage, changeSupertonicLanguage,
+    ],
+  );
   useReaderMediaSession({
     active: routing.isReaderPage,
     document: readerSession.document,
@@ -97,7 +120,7 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
           desktopVoiceLabel={reader.desktopModel
             ? surfaceEngineVoiceLabel(reader.desktopModel, engines.surfaceEngineSettings)
             : undefined}
-          desktopModelSettings={renderSurfaceEngineSettings(session, reader.desktopModel)}
+          desktopModelSettings={desktopModelSettings}
           kokoroState={kokoroState}
           supertonicState={supertonicState}
           modelStates={browserStates}

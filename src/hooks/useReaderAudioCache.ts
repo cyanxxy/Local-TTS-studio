@@ -9,6 +9,7 @@ import {
   type ReaderDocumentRecord,
   type ReaderSection,
 } from "../lib/readerDocument";
+import { isReaderLibraryShutdownError } from "../lib/readerLibrary";
 import type { SurfaceEngineId } from "../models/registry";
 import type { EngineSignatureParts } from "../models/types";
 import type { UseAudioPlayerReturn } from "./useAudioPlayer";
@@ -78,7 +79,8 @@ interface Options {
    * the signature of the fallback voice may be exactly the book's own.
    */
   keepMismatchedAudio?: boolean;
-  library: Pick<UseReaderLibraryReturn, "loadAudio" | "saveAudio" | "clearAudio">;
+  library: Pick<UseReaderLibraryReturn, "loadAudio" | "saveAudio" | "clearAudio">
+    & Partial<Pick<UseReaderLibraryReturn, "registerFlushHandler">>;
   player: Pick<
     UseAudioPlayerReturn,
     | "getAudioCacheSnapshot"
@@ -184,7 +186,7 @@ export function useReaderAudioCache({
       : null
   ), [engineId, section, sectionText, signatureParts]);
 
-  const { clearAudio, loadAudio, saveAudio } = library;
+  const { clearAudio, loadAudio, registerFlushHandler, saveAudio } = library;
   const {
     getAudioCacheSnapshot,
     getContentEpoch,
@@ -196,12 +198,21 @@ export function useReaderAudioCache({
     togglePlay,
   } = player;
 
+  // A fire-and-forget storage write that fails is reported, unless it only
+  // lost the race with the app quitting.
+  const reportWriteFailure = useCallback((cause: unknown) => {
+    if (isReaderLibraryShutdownError(cause)) return;
+    reportError(cause);
+  }, [reportError]);
+
   const saveTimerRef = useRef<number | null>(null);
   const saveVersionRef = useRef(0);
   const restorePendingRef = useRef(false);
   const restoreVersionRef = useRef(0);
-  const continuationRef = useRef<ReaderContinuation | null>(null);
-  const restoreRequestRef = useRef<{ sectionId: string; currentTime?: number } | null>(null);
+  // Section ids repeat across books (every untitled book starts at the same
+  // id), so what a navigation asked for is tied to the book it was asked in.
+  const continuationRef = useRef<{ documentId: string | null; value: ReaderContinuation } | null>(null);
+  const restoreRequestRef = useRef<{ documentId: string | null; sectionId: string; currentTime?: number } | null>(null);
   const clearedForEditRef = useRef<string | null>(null);
   const savedAudioRef = useRef<SavedAudio | null>(null);
   const lastSaveAtRef = useRef(0);
@@ -257,14 +268,14 @@ export function useReaderAudioCache({
     }).catch((cause: unknown) => {
       // The write did not land, so the next flush must try again.
       if (savedAudioRef.current === saved) savedAudioRef.current = null;
-      reportError(cause);
+      reportWriteFailure(cause);
     });
   }, [
     documentId,
     getAudioCacheSnapshot,
     getCurrentTime,
     getPlaybackSnapshot,
-    reportError,
+    reportWriteFailure,
     saveAudio,
     section,
     signature,
@@ -286,7 +297,7 @@ export function useReaderAudioCache({
       synthesisComplete: cache.synthesisComplete === true,
       buffers: cache.chunks.map((chunk) => chunk.audio),
     };
-    void saveAudio({ ...cache, signature: upgradedSignature, updatedAt }).catch(reportError);
+    void saveAudio({ ...cache, signature: upgradedSignature, updatedAt }).catch(reportWriteFailure);
   });
   const enterSection = useEffectEvent(() => {
     // Not forced: a forced cancel hard-restarts the browser model even when
@@ -307,6 +318,9 @@ export function useReaderAudioCache({
     savedAudioRef.current = null;
     lastSaveAtRef.current = 0;
     partialEpochRef.current = null;
+    // What another book's navigation asked for must not carry into this one.
+    if (continuationRef.current && continuationRef.current.documentId !== documentId) continuationRef.current = null;
+    if (restoreRequestRef.current && restoreRequestRef.current.documentId !== documentId) restoreRequestRef.current = null;
     const entered = enteredSection();
     const enteredDocument = entered.document;
     const enteredSectionValue = entered.section;
@@ -330,39 +344,63 @@ export function useReaderAudioCache({
 
     const restore = async () => {
       try {
-        const cache = await loadSectionAudio(enteredDocument.id, enteredSectionValue.id);
+        let cache: CachedReaderAudio | null = null;
+        try {
+          cache = await loadSectionAudio(enteredDocument.id, enteredSectionValue.id);
+        } catch (cause) {
+          // A lookup that fails is a cache miss, not the end of the
+          // navigation: the section still continues (generates) below.
+          if (cancelled || restoreVersionRef.current !== restoreVersion) return;
+          if (isReaderLibraryShutdownError(cause)) return;
+          reportError(cause);
+        }
         // Abandoned too when a Generate came first (`abandonRestore`).
         if (cancelled || restoreVersionRef.current !== restoreVersion) return;
-        const continuation = continuationRef.current?.sectionId === enteredSectionValue.id
-          ? continuationRef.current
+        const continuation = continuationRef.current?.documentId === enteredDocument.id
+          && continuationRef.current.value.sectionId === enteredSectionValue.id
+          ? continuationRef.current.value
           : null;
-        const restoreRequest = restoreRequestRef.current?.sectionId === enteredSectionValue.id
+        const restoreRequest = restoreRequestRef.current?.documentId === enteredDocument.id
+          && restoreRequestRef.current.sectionId === enteredSectionValue.id
           ? restoreRequestRef.current
           : null;
         // Read after the lookup: the inputs may have changed while it ran.
         const latest = currentSignature();
         const isLegacyMatch = cache !== null && cache.signature === latest.legacySignature;
-        if (cache && latest.signature && (cache.signature === latest.signature || isLegacyMatch)) {
-          savedAudioRef.current = {
-            cacheKey: cache.cacheKey,
-            signature: cache.signature,
-            synthesisComplete: cache.synthesisComplete === true,
-            buffers: cache.chunks.map((chunk) => chunk.audio),
-          };
-          if (isLegacyMatch) upgradeSectionAudio(cache, latest.signature);
-          const preferredTime = restoreRequest
-            ? restoreRequest.currentTime ?? cache.currentTime
-            : enteredDocument.progress.sectionId === enteredSectionValue.id
-              ? enteredDocument.progress.positionSec
-              : cache.currentTime;
-          const maximumTime = Math.max(0, cache.totalDuration);
+        const matches = cache !== null
+          && latest.signature !== null
+          && (cache.signature === latest.signature || isLegacyMatch);
+        let restored = false;
+        if (cache && latest.signature && matches) {
+          try {
+            savedAudioRef.current = {
+              cacheKey: cache.cacheKey,
+              signature: cache.signature,
+              synthesisComplete: cache.synthesisComplete === true,
+              buffers: cache.chunks.map((chunk) => chunk.audio),
+            };
+            if (isLegacyMatch) upgradeSectionAudio(cache, latest.signature);
+            const preferredTime = restoreRequest
+              ? restoreRequest.currentTime ?? cache.currentTime
+              : enteredDocument.progress.sectionId === enteredSectionValue.id
+                ? enteredDocument.progress.positionSec
+                : cache.currentTime;
+            const maximumTime = Math.max(0, cache.totalDuration);
+            restoreAudioCache(cache.chunks, {
+              // A saved 0 is meaningful (the user stopped or rewound).
+              currentTime: Math.max(0, Math.min(maximumTime, preferredTime)),
+              playbackRate: latest.playbackRate ?? cache.playbackRate,
+              synthesisComplete: cache.synthesisComplete === true,
+            });
+            restored = true;
+          } catch (cause) {
+            // Audio the player refused is as good as none.
+            savedAudioRef.current = null;
+            reportError(cause);
+          }
+        }
+        if (restored && cache) {
           const partial = cache.synthesisComplete !== true;
-          restoreAudioCache(cache.chunks, {
-            // A saved 0 is meaningful (the user stopped or rewound).
-            currentTime: Math.max(0, Math.min(maximumTime, preferredTime)),
-            playbackRate: latest.playbackRate ?? cache.playbackRate,
-            synthesisComplete: !partial,
-          });
           if (partial) partialEpochRef.current = getContentEpoch();
           showPlayer(cache.chunks.length > 0);
           if (partial && continuation?.autoGenerate) {
@@ -376,19 +414,30 @@ export function useReaderAudioCache({
             window.setTimeout(() => void togglePlay(), 0);
           }
         } else {
-          if (cache && !latest.keepMismatchedAudio) void clearSectionAudio(enteredDocument.id, enteredSectionValue.id);
+          if (cache && !matches && !latest.keepMismatchedAudio) {
+            clearSectionAudio(enteredDocument.id, enteredSectionValue.id).catch(reportWriteFailure);
+          }
           if (continuation?.autoGenerate) {
             window.setTimeout(() => generateEnteredSection(), 0);
           }
         }
       } finally {
-        if (continuationRef.current?.sectionId === enteredSectionValue.id) {
-          continuationRef.current = null;
-        }
-        if (restoreRequestRef.current?.sectionId === enteredSectionValue.id) {
-          restoreRequestRef.current = null;
-        }
+        // Only the restore that is still current may drop what the navigation
+        // asked for: a cancelled one (A, then B, then A again) must leave the
+        // newer entry's intent alone.
         if (restoreVersionRef.current === restoreVersion) {
+          if (
+            continuationRef.current?.documentId === enteredDocument.id
+            && continuationRef.current.value.sectionId === enteredSectionValue.id
+          ) {
+            continuationRef.current = null;
+          }
+          if (
+            restoreRequestRef.current?.documentId === enteredDocument.id
+            && restoreRequestRef.current.sectionId === enteredSectionValue.id
+          ) {
+            restoreRequestRef.current = null;
+          }
           restorePendingRef.current = false;
         }
       }
@@ -400,7 +449,17 @@ export function useReaderAudioCache({
       cancelled = true;
       restorePendingRef.current = false;
     };
-  }, [active, documentId, getContentEpoch, reportError, restoreAudioCache, sectionId, signatureKnown, togglePlay]);
+  }, [
+    active,
+    documentId,
+    getContentEpoch,
+    reportError,
+    reportWriteFailure,
+    restoreAudioCache,
+    sectionId,
+    signatureKnown,
+    togglePlay,
+  ]);
 
   // Saves the section's audio: once a finished section stops changing, and at
   // most every READER_STREAMING_SAVE_INTERVAL_MS while one is still streaming
@@ -444,25 +503,43 @@ export function useReaderAudioCache({
     if (!restorePendingRef.current) return;
     restoreVersionRef.current += 1;
     restorePendingRef.current = false;
-  }, []);
+    // The abandoned lookup was the one meant to carry out what the navigation
+    // asked for, and it will not run its cleanup now: drop that intent here, so
+    // a later visit to the section does not act on it.
+    if (continuationRef.current?.documentId === documentId && continuationRef.current.value.sectionId === sectionId) {
+      continuationRef.current = null;
+    }
+    if (restoreRequestRef.current?.documentId === documentId && restoreRequestRef.current.sectionId === sectionId) {
+      restoreRequestRef.current = null;
+    }
+  }, [documentId, sectionId]);
   const isPartialAudio = useCallback(() => (
     partialEpochRef.current !== null && partialEpochRef.current === getContentEpoch()
   ), [getContentEpoch]);
   const requestRestore = useCallback((target: string, currentTime?: number) => {
     restoreRequestRef.current = {
+      documentId,
       sectionId: target,
       ...(currentTime === undefined ? {} : { currentTime: Math.max(0, currentTime) }),
     };
-  }, []);
+  }, [documentId]);
   const setContinuation = useCallback((continuation: ReaderContinuation | null) => {
-    continuationRef.current = continuation;
-  }, []);
+    continuationRef.current = continuation ? { documentId, value: continuation } : null;
+  }, [documentId]);
   const discardForEdit = useCallback((id: string, edited: string) => {
     const cacheKey = createReaderAudioCacheKey(id, edited);
     if (clearedForEditRef.current === cacheKey) return;
     clearedForEditRef.current = cacheKey;
-    void clearAudio(id, edited);
-  }, [clearAudio]);
+    void clearAudio(id, edited).catch(reportWriteFailure);
+  }, [clearAudio, reportWriteFailure]);
+
+  // Quitting (and a hidden page) flushes the library's debounced writes; the
+  // section audio still waiting on its own timer, or streaming in, has to go
+  // out with them. Only while the Reader owns the player: otherwise it holds
+  // another page's audio, and a restore in flight has not filled it yet.
+  useEffect(() => registerFlushHandler?.(() => {
+    if (active && !restorePendingRef.current) flush();
+  }), [active, flush, registerFlushHandler]);
 
   return useMemo(() => ({
     signature,
