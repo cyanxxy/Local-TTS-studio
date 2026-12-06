@@ -520,7 +520,9 @@ Set OPEN_TTS_INSTALL_HOME to keep the installer's files somewhere other than
       Invoke-Native 'node.exe' @('scripts/setup.mjs', '--desktop', '--check')
       Invoke-Native 'npm.cmd' @('ci', '--no-audit', '--no-fund')
       Invoke-Native 'npm.cmd' @('run', 'build:electron')
-      Invoke-Native 'npx.cmd' @('--no-install', 'electron-builder', '--win', 'nsis', '--x64')
+      # Never publish: electron-builder otherwise uploads to GitHub on its own
+      # when it sees CI and a tagged commit, and fails without GH_TOKEN.
+      Invoke-Native 'npx.cmd' @('--no-install', 'electron-builder', '--win', 'nsis', '--x64', '--publish', 'never')
     } finally {
       Pop-Location
     }
