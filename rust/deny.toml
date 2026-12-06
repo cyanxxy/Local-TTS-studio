@@ -22,11 +22,21 @@ ignore = [
     { id = "RUSTSEC-2026-0367", reason = "zip extract APIs are not called; no tch/neutts release accepts zip >= 9" },
     { id = "RUSTSEC-2026-0368", reason = "zip extract APIs are not called; no tch/neutts release accepts zip >= 9" },
     { id = "RUSTSEC-2026-0369", reason = "zip extract APIs are not called; no tch/neutts release accepts zip >= 9" },
+    { id = "RUSTSEC-2026-0429", reason = "zip extract APIs are not called; no tch/neutts release accepts zip >= 9" },
+    # The AES advisory needs a password-decrypt read (by_name_decrypt and the
+    # like), and the stream-reader one needs ZipStreamReader or
+    # read_zipfile_from_stream. tch, torch-sys and neutts open entries only
+    # through ZipArchive::by_name/by_index without a password.
+    { id = "RUSTSEC-2026-0545", reason = "no password-decrypt reads of zip entries; no tch/neutts release accepts zip >= 9" },
+    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader is never used; no tch/neutts release accepts zip >= 9.0.5" },
     # zstd-safe 5.0.2 is zip 0.6.6's zstd backend under tch. The bridge loads
     # tensors only from .safetensors, never from zip archives.
     { id = "RUSTSEC-2026-0403", reason = "only reachable through tch's .npz reader, which the bridge never calls" },
     # paste is a proc macro pulled in by tokenizers; unmaintained, not unsafe.
     { id = "RUSTSEC-2024-0436", reason = "build-time proc macro via tokenizers; no maintained replacement upstream" },
+    # humantime is marked unmaintained only because it wraps chrono; it comes
+    # in through hf-xet's xet-runtime.
+    { id = "RUSTSEC-2026-0542", reason = "transitive via hf-xet's xet-runtime; no upstream release without it" },
     # chrono is unmaintained, not unsafe. It comes in through hf-xet's
     # xet-* crates and through patch-apply, a build dependency of
     # llama-cpp-sys-4; no release of either drops it.
