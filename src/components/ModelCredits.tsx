@@ -48,7 +48,7 @@ export function ModelCredits({ idPrefix }: ModelCreditsProps) {
     <div className="space-y-6">
       <p className="max-w-xl text-sm leading-5 text-text-muted">
         Open TTS runs these speech models on your device. Weights are downloaded from their upstream hosts and are not
-        redistributed by this app; each is used under its own licence. The README credits every other model and runtime.
+        redistributed by this app; each is used under its own licence. The project's docs/credits.md credits every other model and runtime.
       </p>
       {engines.map((engine) => (
         <section key={engine.id} aria-labelledby={`${idPrefix}-${engine.id}`}>
