@@ -59,14 +59,14 @@ describe("readArticleSelection", () => {
     expect(readArticleSelection(article, 29)).toMatchObject({ start: 6, end: 18 });
   });
 
-  it("falls back to the start when the end lands outside every paragraph", () => {
+  it("clamps to the last paragraph before an end outside every paragraph, else the start", () => {
     const article = renderArticle([{ start: 0, parts: ["Text"] }]);
     const stray = document.createElement("div");
     stray.textContent = "Not a block";
     article.append(stray);
 
     select(article.querySelector("span")!.firstChild!, 1, stray.firstChild!, 3);
-    expect(readArticleSelection(article, 4)).toMatchObject({ start: 1, end: 1, collapsed: false });
+    expect(readArticleSelection(article, 4)).toMatchObject({ start: 1, end: 4, collapsed: false });
 
     select(article.querySelector("span")!.firstChild!, 1, article, 2);
     expect(readArticleSelection(article, 4)).toMatchObject({ start: 1, end: 1 });
@@ -107,5 +107,21 @@ describe("normalizeQuote", () => {
   it("collapses whitespace and caps the stored quote", () => {
     expect(normalizeQuote("  A  quoted\n\nline \t")).toBe("A quoted line");
     expect(normalizeQuote("x".repeat(600))).toHaveLength(500);
+  });
+});
+
+describe("readArticleSelection ending in a heading", () => {
+  it("clamps an end inside a non-paragraph element to the end of the last paragraph before it", () => {
+    const article = renderArticle([
+      { start: 0, parts: ["First line."] },
+      { start: 12, parts: ["Second line."] },
+    ]);
+    const heading = document.createElement("h2");
+    heading.textContent = "Next chapter";
+    article.append(heading);
+    const firstSpan = article.querySelector("p span")!;
+    select(firstSpan.firstChild!, 6, heading.firstChild!, 4);
+
+    expect(readArticleSelection(article, 40)).toMatchObject({ start: 6, end: 24, collapsed: false });
   });
 });

@@ -131,3 +131,22 @@ describe("offsetAtTime and timeAtOffset", () => {
     expect(timeAtOffset([], 3, null)).toBeNull();
   });
 });
+
+describe("sentenceStarts initials", () => {
+  it("splits after a lone capital that is a grade, not an initial", () => {
+    expect(startsOf("He got an A. She got a B. Then they left.", "en")).toEqual(["He got", "She go", "Then t"]);
+  });
+
+  it("keeps a run of initials with the surname", () => {
+    expect(startsOf("J. R. R. Tolkien wrote. Then he left.", "en")).toEqual(["J. R. ", "Then h"]);
+  });
+
+  it("keeps a single name initial with the surname", () => {
+    expect(startsOf("Ask J. Smith about it. Then go.", "en")).toEqual(["Ask J.", "Then g"]);
+    expect(startsOf("George W. Bush spoke. Then he left.", "en")).toEqual(["George", "Then h"]);
+  });
+
+  it("splits after a letter that follows a lowercase word", () => {
+    expect(startsOf("Take vitamin C. It helps.", "en")).toEqual(["Take v", "It hel"]);
+  });
+});

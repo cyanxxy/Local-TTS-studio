@@ -1,7 +1,9 @@
 import {
   createReaderAudioCacheKey,
+  createReaderOffsetRebaser,
   getCachedReaderAudioByteLength,
   normalizeReaderDocumentRecord,
+  rebaseReaderChapters,
   type CachedReaderAudio,
   type CachedReaderAudioChunk,
   type ReaderDocumentRecord,
@@ -411,16 +413,56 @@ export function mergeReaderDocumentEdits(
     if (key in local) merged[key] = localRecord[key];
     else delete merged[key];
   }
-  if (local.text !== base.text) {
-    merged.text = local.text;
-    merged.chapters = local.chapters;
-  }
-  merged.progress = local.progress.updatedAt >= remote.progress.updatedAt ? local.progress : remote.progress;
-  merged.bookmarks = mergeAnnotations(base.bookmarks, local.bookmarks, remote.bookmarks);
-  merged.notes = mergeAnnotations(base.notes, local.notes, remote.notes);
+  // The text is whichever side edited it (this side on a conflict). Offsets
+  // stored by a side whose text differs are moved onto it, or a bookmark would
+  // point at the wrong words after the other tab's edit.
+  const text = local.text !== base.text ? local.text : remote.text;
+  merged.text = text;
+  const rebaserFor = (from: string) => (from === text ? null : createReaderOffsetRebaser(from, text));
+  const rebaseLocal = rebaserFor(local.text);
+  const rebaseRemote = rebaserFor(remote.text);
+  const rebaseBase = rebaserFor(base.text);
+  const moveOffsets = <T extends { id: string }>(
+    items: readonly T[],
+    rebase: ((offset: number) => number) | null,
+    keys: readonly (keyof T)[],
+  ): T[] => (rebase
+    ? items.map((item) => {
+      const moved = { ...item };
+      for (const key of keys) moved[key] = rebase(item[key] as number) as T[keyof T];
+      return moved;
+    })
+    : [...items]);
+
+  // Chapters are offsets into a text too. A side owns them when it edited the
+  // text or the chapters themselves, so a chapters-only edit is kept.
+  const chaptersOf = (side: ReaderDocumentRecord) => (
+    side.text === text ? side.chapters : rebaseReaderChapters(side.text, text, side.chapters, side.title)
+  );
+  const localOwnsChapters = local.text !== base.text || !sameStoredValue(local.chapters, base.chapters);
+  merged.chapters = chaptersOf(localOwnsChapters ? local : remote);
+
+  const newerProgress = local.progress.updatedAt >= remote.progress.updatedAt ? local : remote;
+  const progressRebase = newerProgress === local ? rebaseLocal : rebaseRemote;
+  merged.progress = progressRebase
+    ? { ...newerProgress.progress, textOffset: progressRebase(newerProgress.progress.textOffset) }
+    : newerProgress.progress;
+  merged.bookmarks = mergeAnnotations(
+    moveOffsets(base.bookmarks, rebaseBase, ["textOffset"]),
+    moveOffsets(local.bookmarks, rebaseLocal, ["textOffset"]),
+    moveOffsets(remote.bookmarks, rebaseRemote, ["textOffset"]),
+  );
+  merged.notes = mergeAnnotations(
+    moveOffsets(base.notes, rebaseBase, ["textOffset"]),
+    moveOffsets(local.notes, rebaseLocal, ["textOffset"]),
+    moveOffsets(remote.notes, rebaseRemote, ["textOffset"]),
+  );
   if (local.highlights || remote.highlights) {
-    merged.highlights = mergeAnnotations(base.highlights ?? [], local.highlights ?? [], remote.highlights ?? [])
-      .sort((a, b) => a.start - b.start || a.end - b.end);
+    merged.highlights = mergeAnnotations(
+      moveOffsets(base.highlights ?? [], rebaseBase, ["start", "end"]),
+      moveOffsets(local.highlights ?? [], rebaseLocal, ["start", "end"]),
+      moveOffsets(remote.highlights ?? [], rebaseRemote, ["start", "end"]),
+    ).sort((a, b) => a.start - b.start || a.end - b.end);
   }
   merged.lastOpenedAt = Math.max(local.lastOpenedAt, remote.lastOpenedAt);
   // Newer than both, so a tab still holding `remote` as its base sees that

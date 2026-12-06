@@ -60,6 +60,8 @@ function cachedAudio(overrides: Partial<CachedReaderAudio> = {}): CachedReaderAu
   };
 }
 
+const flushHandlers: Array<() => void> = [];
+
 function setup(overrides: {
   active?: boolean;
   signatureParts?: typeof parts | null;
@@ -69,6 +71,8 @@ function setup(overrides: {
   keepMismatchedAudio?: boolean;
   /** Holds the lookup until it settles. */
   lookup?: Promise<void>;
+  restoreError?: Error;
+  clearError?: Error;
 } = {}) {
   const library = {
     loadAudio: vi.fn(async () => {
@@ -77,7 +81,15 @@ function setup(overrides: {
       return overrides.loaded ?? null;
     }),
     saveAudio: vi.fn<(audio: CachedReaderAudio) => Promise<void>>(async () => undefined),
-    clearAudio: vi.fn(async () => undefined),
+    clearAudio: vi.fn(async () => {
+      if (overrides.clearError) throw overrides.clearError;
+    }),
+    registerFlushHandler: vi.fn((handler: () => void) => {
+      flushHandlers.push(handler);
+      return () => {
+        flushHandlers.splice(flushHandlers.indexOf(handler), 1);
+      };
+    }),
   };
   let contentEpoch = 1;
   const player = {
@@ -86,7 +98,10 @@ function setup(overrides: {
     getCurrentTime: vi.fn(() => 2.5),
     getPlaybackSnapshot: vi.fn(() => ({ playbackRate: 1.5, totalDuration: 9, synthesisComplete: false })),
     isSynthesisComplete: false,
-    restoreAudioCache: vi.fn(() => { contentEpoch += 1; }),
+    restoreAudioCache: vi.fn(() => {
+      if (overrides.restoreError) throw overrides.restoreError;
+      contentEpoch += 1;
+    }),
     segments: overrides.segments ?? [],
     togglePlay: vi.fn(async () => undefined),
   };
@@ -97,12 +112,18 @@ function setup(overrides: {
     onSectionEnter: vi.fn(),
     reportError: vi.fn(),
   };
-  const view = renderHook((props: { signatureParts: typeof parts | null; segments: ReaderSegment[]; complete?: boolean }) => (
+  const view = renderHook((props: {
+    signatureParts: typeof parts | null;
+    segments: ReaderSegment[];
+    complete?: boolean;
+    document?: typeof document;
+    sectionIndex?: number;
+  }) => (
     useReaderAudioCache({
       active: overrides.active ?? true,
-      document,
-      section: sections[0],
-      sectionText: document.text.slice(sections[0].start, sections[0].end),
+      document: props.document ?? document,
+      section: sections[props.sectionIndex ?? 0],
+      sectionText: document.text.slice(sections[props.sectionIndex ?? 0].start, sections[props.sectionIndex ?? 0].end),
       engineId: "kokoro",
       signatureParts: props.signatureParts,
       keepMismatchedAudio: overrides.keepMismatchedAudio,
@@ -114,7 +135,13 @@ function setup(overrides: {
     initialProps: {
       signatureParts: overrides.signatureParts === undefined ? parts : overrides.signatureParts,
       segments: player.segments,
-    } as { signatureParts: typeof parts | null; segments: ReaderSegment[]; complete?: boolean },
+    } as {
+      signatureParts: typeof parts | null;
+      segments: ReaderSegment[];
+      complete?: boolean;
+      document?: typeof document;
+      sectionIndex?: number;
+    },
   });
   return { ...view, library, player, callbacks, replacePlayerAudio: () => { contentEpoch += 1; } };
 }
@@ -126,6 +153,7 @@ const segment = (id: string): ReaderSegment => ({
 describe("useReaderAudioCache", () => {
   beforeEach(() => {
     vi.useRealTimers();
+    flushHandlers.length = 0;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -413,6 +441,117 @@ describe("useReaderAudioCache", () => {
     const finished = setup({ loaded: cachedAudio() });
     await waitFor(() => expect(finished.player.restoreAudioCache).toHaveBeenCalledTimes(1));
     expect(finished.result.current.isPartialAudio()).toBe(false);
+  });
+
+  it("treats a failed lookup as a miss, so a navigation that asked to continue still generates", async () => {
+    const { rerender, callbacks, library, result } = setup({ signatureParts: null, loadError: new Error("disk gone") });
+    act(() => result.current.setContinuation({ sectionId: sections[0].id, autoPlay: true, autoGenerate: true }));
+    rerender({ signatureParts: parts, segments: [] });
+
+    await waitFor(() => expect(callbacks.generate).toHaveBeenCalledTimes(1));
+    expect(callbacks.reportError).toHaveBeenCalledWith(new Error("disk gone"));
+    // A lookup that failed says nothing about what is stored.
+    expect(library.clearAudio).not.toHaveBeenCalled();
+    expect(result.current.isRestorePending()).toBe(false);
+  });
+
+  it("neither reports nor continues a lookup that lost the race with quitting", async () => {
+    const { rerender, callbacks, result } = setup({
+      signatureParts: null,
+      loadError: new Error("Reader library worker is shutting down."),
+    });
+    act(() => result.current.setContinuation({ sectionId: sections[0].id, autoPlay: true, autoGenerate: true }));
+    rerender({ signatureParts: parts, segments: [] });
+
+    await waitFor(() => expect(result.current.isRestorePending()).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(callbacks.reportError).not.toHaveBeenCalled();
+    expect(callbacks.generate).not.toHaveBeenCalled();
+  });
+
+  it("generates when the player refuses the saved audio, instead of stopping on the error", async () => {
+    const { rerender, callbacks, result } = setup({
+      signatureParts: null,
+      loaded: cachedAudio(),
+      restoreError: new Error("bad pcm"),
+    });
+    act(() => result.current.setContinuation({ sectionId: sections[0].id, autoPlay: true, autoGenerate: true }));
+    rerender({ signatureParts: parts, segments: [] });
+
+    await waitFor(() => expect(callbacks.generate).toHaveBeenCalledTimes(1));
+    expect(callbacks.reportError).toHaveBeenCalledWith(new Error("bad pcm"));
+  });
+
+  it("reports a failed discard of stale audio, unless it only lost the race with quitting", async () => {
+    const stale = cachedAudio({ signature: "another signature" });
+    const failing = setup({ loaded: stale, clearError: new Error("locked") });
+    await waitFor(() => expect(failing.callbacks.reportError).toHaveBeenCalledWith(new Error("locked")));
+
+    const quitting = setup({ loaded: stale, clearError: new Error("Reader library is shutting down.") });
+    await waitFor(() => expect(quitting.library.clearAudio).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(quitting.callbacks.reportError).not.toHaveBeenCalled();
+
+    const edited = setup({ clearError: new Error("locked") });
+    act(() => edited.result.current.discardForEdit(document.id, sections[0].id));
+    await waitFor(() => expect(edited.callbacks.reportError).toHaveBeenCalledWith(new Error("locked")));
+  });
+
+  it("does not carry one book's navigation into another book with the same section ids", async () => {
+    const other = createReaderDocument({ id: "other-cache-book", text: document.text });
+    const { rerender, player, callbacks, result } = setup({ signatureParts: null, loaded: cachedAudio() });
+    act(() => {
+      result.current.requestRestore(sections[0].id, 5);
+      result.current.setContinuation({ sectionId: sections[0].id, autoPlay: true, autoGenerate: true });
+    });
+    rerender({ signatureParts: parts, segments: [], document: other });
+
+    await waitFor(() => expect(player.restoreAudioCache).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Neither the position nor the autoplay was asked for in this book.
+    expect(player.restoreAudioCache).toHaveBeenCalledWith([chunk], expect.objectContaining({ currentTime: 0 }));
+    expect(player.togglePlay).not.toHaveBeenCalled();
+    expect(callbacks.generate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer entry's intent when an older, cancelled lookup of the same section finishes", async () => {
+    let finishLookup = () => undefined as void;
+    const lookup = new Promise<void>((resolve) => { finishLookup = resolve; });
+    const { rerender, player, result } = setup({ loaded: cachedAudio(), lookup });
+    // Left for the next section, then turned back to this one at once.
+    rerender({ signatureParts: parts, segments: [], sectionIndex: 1 });
+    act(() => {
+      result.current.setContinuation({ sectionId: sections[0].id, autoPlay: true, autoGenerate: false });
+    });
+    rerender({ signatureParts: parts, segments: [], sectionIndex: 0 });
+
+    await act(async () => { finishLookup(); });
+    await waitFor(() => expect(player.togglePlay).toHaveBeenCalledTimes(1));
+  });
+
+  it("saves the section's audio when the library flushes, but not while the Reader is off screen or a lookup runs", async () => {
+    const active = setup();
+    await waitFor(() => expect(active.library.loadAudio).toHaveBeenCalled());
+    await waitFor(() => expect(active.result.current.isRestorePending()).toBe(false));
+    expect(flushHandlers).toHaveLength(1);
+    flushHandlers[0]();
+    expect(active.library.saveAudio).toHaveBeenCalledTimes(1);
+    active.unmount();
+    expect(flushHandlers).toHaveLength(0);
+
+    flushHandlers.length = 0;
+    const inactive = setup({ active: false });
+    flushHandlers[0]();
+    expect(inactive.library.saveAudio).not.toHaveBeenCalled();
+
+    flushHandlers.length = 0;
+    let finishLookup = () => undefined as void;
+    const lookup = new Promise<void>((resolve) => { finishLookup = resolve; });
+    const pending = setup({ lookup });
+    await waitFor(() => expect(pending.result.current.isRestorePending()).toBe(true));
+    flushHandlers[0]();
+    expect(pending.library.saveAudio).not.toHaveBeenCalled();
+    await act(async () => { finishLookup(); });
   });
 
   it("does not restore saved audio into a generation asked for while the lookup ran", async () => {

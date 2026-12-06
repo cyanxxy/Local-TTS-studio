@@ -458,4 +458,131 @@ shelves as she passed; it was labelled
     });
     expect(occurrences(document.text, "Quoted paragraphs")).toBe(1);
   });
+
+  it("keeps chapter offsets exact when a <br> leaves a space before a line break", () => {
+    const document = parseHtmlReaderDocument({
+      requestedUrl: "https://example.com/br",
+      finalUrl: "https://example.com/br",
+      contentType: "text/html",
+      html: "<html><head><title>T</title></head><body><article><h1>One</h1><p>Line a <br>line b</p><h1>Two</h1><p>Body</p></article></body></html>",
+    });
+    expect(document.chapters).toHaveLength(2);
+    for (const chapter of document.chapters) {
+      expect(document.text.slice(chapter.start, chapter.end).startsWith(chapter.title)).toBe(true);
+    }
+    expect(document.text.slice(document.chapters[1].start)).toBe("Two\n\nBody");
+  });
+
+  it("strips inline Markdown in linear time on unclosed openers", () => {
+    for (const unit of ["[a](b ", "**a ", "![a](b ", "__a ", "~~a ", "<http://a", "[a"]) {
+      const started = performance.now();
+      const document = parseMarkdownReaderDocument(`# T\n\n${unit.repeat(20_000)}`, "perf.md");
+      expect(document.text.length).toBeGreaterThan(0);
+      expect(performance.now() - started).toBeLessThan(1500);
+    }
+    expect(parseMarkdownReaderDocument("A **bold** [link](http://x) ![img](y) ~~gone~~ <http://a.b>.", "m.md").text)
+      .toBe("A bold link img gone http://a.b.");
+  });
+
+  describe("URL responses", () => {
+    const responseOf = (body: BodyInit, contentType: string) => vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { "content-type": contentType },
+    }));
+
+    it("rejects obviously binary content types", async () => {
+      for (const type of ["application/pdf", "image/png", "application/zip", "application/octet-stream", "video/mp4"]) {
+        await expect(fetchRemoteDocument("https://example.com/f", responseOf("x", type))).rejects.toThrow("can't be imported as text");
+      }
+      await expect(fetchRemoteDocument("https://example.com/f", responseOf("<p>x</p>", "application/xhtml+xml"))).resolves.toBeTruthy();
+    });
+
+    it("decodes with the header charset, then a meta charset, then UTF-8", async () => {
+      const latin1 = Uint8Array.from([0x63, 0x61, 0x66, 0xe9]);
+      expect((await fetchRemoteDocument("https://example.com/a", responseOf(latin1, "text/plain; charset=iso-8859-1"))).html).toBe("café");
+      const metaPage = Uint8Array.from([...strToU8('<meta charset="windows-1252"><p>'), 0xe9]);
+      expect((await fetchRemoteDocument("https://example.com/b", responseOf(metaPage, "text/html"))).html).toContain("<p>é");
+      const httpEquiv = Uint8Array.from([...strToU8('<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1"><p>'), 0xe9]);
+      expect((await fetchRemoteDocument("https://example.com/c", responseOf(httpEquiv, "text/html"))).html).toContain("<p>é");
+      expect((await fetchRemoteDocument("https://example.com/d", responseOf(strToU8("<p>naïve</p>"), "text/html"))).html).toBe("<p>naïve</p>");
+      expect((await fetchRemoteDocument("https://example.com/e", responseOf(strToU8("naïve"), "text/html; charset=bogus-label"))).html).toBe("naïve");
+    });
+
+    it("imports text/plain with its paragraphs intact", () => {
+      const document = parseHtmlReaderDocument({
+        requestedUrl: "https://example.com/story.txt",
+        finalUrl: "https://example.com/story.txt",
+        contentType: "text/plain; charset=utf-8",
+        html: "A Story\n\nFirst paragraph here.\n\nSecond paragraph here.",
+      });
+      expect(document.sourceType).toBe("url");
+      expect(document.sourceUrl).toBe("https://example.com/story.txt");
+      expect(document.text).toBe("A Story\n\nFirst paragraph here.\n\nSecond paragraph here.");
+    });
+  });
+
+  it("drops YAML front matter and uses its title", () => {
+    const document = parseMarkdownReaderDocument(
+      "---\ntitle: \"My Notes\"\ntags: [a, b]\n---\nIntro line.\n\n## Part\n\nBody.",
+      "notes.md",
+    );
+    expect(document.title).toBe("My Notes");
+    expect(document.text).not.toContain("tags");
+    expect(document.text.startsWith("Intro line.")).toBe(true);
+    // A leading horizontal rule is not front matter.
+    expect(parseMarkdownReaderDocument("---\nJust prose.\n---\nMore.", "rule.md").text).toContain("Just prose.");
+  });
+
+  it("places Markdown chapters at their heading line, not at the first matching text", () => {
+    const document = parseMarkdownReaderDocument(
+      ["Intro", "", "Setup", "", "## Setup", "", "Do the thing.", "", "## Usage", "", "Use it."].join("\n"),
+      "doc.md",
+    );
+    const setup = document.chapters.find((chapter) => chapter.title === "Setup")!;
+    expect(document.text.slice(setup.start, setup.end).trimEnd()).toBe("Setup\n\nDo the thing.");
+    expect(document.text.slice(setup.start).startsWith("Setup\n\nDo")).toBe(true);
+    const code = parseMarkdownReaderDocument(["# Title", "", "## Notes", "", "```", "## Usage", "```", "", "## Usage", "", "Real."].join("\n"), "c.md");
+    const usage = code.chapters.find((chapter) => chapter.title === "Usage")!;
+    expect(code.text.slice(usage.start)).toBe("Usage\n\nReal.");
+  });
+
+  it("keeps Markdown chapter offsets exact across trailing blanks and surplus blank lines", () => {
+    const document = parseMarkdownReaderDocument("  Lead   \n\n\n\n\n# A\n\ntext  \n\n\n\n\n\n## B\n\nmore", "x.md");
+    for (const chapter of document.chapters) {
+      expect(document.text.slice(chapter.start).startsWith(chapter.title === "Introduction" ? "Lead" : chapter.title)).toBe(true);
+    }
+  });
+
+  it("reads self-closed XHTML tags without losing the rest of the chapter", () => {
+    const xhtml = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title/><script src="a.js"/></head>
+      <body><h1>Heading</h1><p>Kept after the self-closed tags.</p></body></html>`;
+    const epub = zipSync({
+      "mimetype": strToU8("application/epub+zip"),
+      "META-INF/container.xml": strToU8(`<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`),
+      "c.opf": strToU8(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>X</dc:title></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`),
+      "a.xhtml": strToU8(xhtml),
+      // Not well-formed XML (&nbsp; without a DTD): falls back to the HTML parser.
+      "b.xhtml": strToU8("<html><body><h1>Second</h1><p>Loose&nbsp;markup stays readable.</p></body></html>"),
+    });
+    const document = parseEpubDocument(epub, "x.epub");
+    expect(document.text).toContain("Kept after the self-closed tags.");
+    expect(document.text).toContain("Loose");
+  });
+
+  it("labels EPUB chapters from the toc nav only, keeping the first label per file", () => {
+    const base = buildEpub({
+      chapters: ["<h1>Heading</h1><p>Body one.</p>", "<h1>Heading</h1><p>Body two.</p>"],
+      manifest: '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />',
+      files: {
+        "OEBPS/nav.xhtml": strToU8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+          <nav epub:type="landmarks"><ol><li><a href="chapter-1.xhtml">Start of Content</a></li></ol></nav>
+          <nav epub:type="toc"><ol>
+            <li><a href="chapter-1.xhtml#a">Real Title</a><ol><li><a href="chapter-1.xhtml#b">Sub Entry</a></li></ol></li>
+            <li><a href="chapter-2.xhtml">Second Title</a></li>
+          </ol></nav></body></html>`),
+      },
+    });
+    const document = parseEpubDocument(base.slice(), "labels.epub");
+    expect(document.chapters.map((chapter) => chapter.title)).toEqual(["Real Title", "Second Title"]);
+  });
 });

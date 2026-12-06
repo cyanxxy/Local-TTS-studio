@@ -34,6 +34,8 @@ interface Overrides {
   totalDuration?: number;
   /** The player holds audio saved before the section finished. */
   partial?: boolean;
+  /** The open book; defaults to the shared one. */
+  document?: typeof document;
 }
 
 function setup(overrides: Overrides = {}) {
@@ -43,7 +45,7 @@ function setup(overrides: Overrides = {}) {
   const regenerate = vi.fn();
   const view = renderHook((props: Overrides) => useReaderProgress({
     active: props.active ?? true,
-    document,
+    document: props.document ?? document,
     section: first,
     sectionIndex: 0,
     sectionCount: sections.length,
@@ -183,6 +185,20 @@ describe("useReaderProgress", () => {
     act(() => clock.set(3.99));
     act(() => clock.set(4));
     expect(advance).toHaveBeenCalledWith(second, { autoPlay: true, autoGenerate: true });
+  });
+
+  it("advances again in another book whose active section has the same id", () => {
+    const other = createReaderDocument({ id: "other-progress-book", text: document.text });
+    const { clock, advance, rerender } = setup({ isSynthesisComplete: true });
+    act(() => clock.set(4));
+    expect(advance).toHaveBeenCalledTimes(1);
+
+    // Switching books keeps the section id (it is the same untitled layout)
+    // but not the book: the latch that stopped a second advance must reset.
+    rerender({ isSynthesisComplete: true, document: other });
+    act(() => clock.set(3.99));
+    act(() => clock.set(4));
+    expect(advance).toHaveBeenCalledTimes(2);
   });
 
   it("waits at the end of a stream that stopped short unless it is saved audio that never finished", () => {

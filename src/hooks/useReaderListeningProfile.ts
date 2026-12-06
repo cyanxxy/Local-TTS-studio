@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ReaderDocumentRecord, ReaderListeningProfile } from "../lib/readerDocument";
 import {
   buildListeningProfile,
@@ -114,30 +114,47 @@ export function useReaderListeningProfile({
   // launch) is not applied, but the book's audio belongs to it all the same.
   const pending = profile !== null && !engineMatches;
 
-  // Keyed on the book's id and profile, never the record: a progress write
-  // replaces the record about once a second during playback, and the Reader
-  // controls this reaches are memoised.
+  // The book's profile as of the latest `remember`. A change is built from
+  // this, not from the profile of the last render: two changes made in one
+  // tick (a voice and a language, say) both land before React re-renders, and
+  // the second must build on the first instead of replacing it.
+  const latestStoredRef = useRef(stored);
+  const latestDocumentIdRef = useRef(documentId);
+  useLayoutEffect(() => {
+    latestStoredRef.current = stored;
+    latestDocumentIdRef.current = documentId;
+  }, [documentId, stored]);
+
+  // Keyed on the book's id and the settings it reads, never the record: a
+  // progress write replaces the record about once a second during playback,
+  // and the Reader controls this reaches are memoised.
   const remember = useCallback((change: ListeningChange) => {
-    if (!active || documentId === null) return;
+    if (!active || documentId === null || latestDocumentIdRef.current !== documentId) return;
+    const latest = latestStoredRef.current;
+    const latestProfile = latest && isSurfaceListeningEngine(latest) ? latest : null;
     const { engine: changedEngine, playbackRate: changedRate, ...rest } = change;
     const touchesEngine = changedEngine !== undefined || Object.keys(rest).length > 0;
     if (!touchesEngine) {
       // A speed alone is remembered alone: building a full profile here would
       // pin the book to whatever engine and voice are global right now.
-      updateListening({ ...(stored ?? {}), playbackRate: changedRate });
+      const next = { ...(latest ?? {}), playbackRate: changedRate };
+      updateListening(next);
+      latestStoredRef.current = { ...next, updatedAt: latest?.updatedAt ?? 0 };
       return;
     }
-    const engine = changedEngine ?? profile?.engine ?? engineId;
-    const base = profile && profile.engine === engine
-      ? profile
+    const engine = changedEngine ?? latestProfile?.engine ?? engineId;
+    const base = latestProfile && latestProfile.engine === engine
+      ? latestProfile
       : buildListeningProfile(engine, surfaceEngineSettings, quality, playbackRate, 0);
-    updateListening({
+    const next = {
       ...base,
       ...rest,
       engine,
-      playbackRate: changedRate ?? stored?.playbackRate ?? base.playbackRate,
-    });
-  }, [active, documentId, engineId, playbackRate, profile, quality, stored, surfaceEngineSettings, updateListening]);
+      playbackRate: changedRate ?? latest?.playbackRate ?? base.playbackRate,
+    };
+    updateListening(next);
+    latestStoredRef.current = { ...next, updatedAt: latest?.updatedAt ?? 0 };
+  }, [active, documentId, engineId, playbackRate, quality, surfaceEngineSettings, updateListening]);
 
   return { settled, pending, remember };
 }

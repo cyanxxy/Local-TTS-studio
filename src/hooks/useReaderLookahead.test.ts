@@ -246,6 +246,21 @@ describe("useReaderLookahead", () => {
     expect(synthesis.synthesize).toHaveBeenCalledTimes(3);
   });
 
+  it("does not stay on \"rendering\" when the key changes and then returns without a render", async () => {
+    const synthesis = controllableSynthesis([pcm(0.1)]);
+    const { result, rerender } = setup(synthesis);
+    await settle();
+    expect(result.current.status).toBe("rendering");
+
+    rerender({ engineBusy: true });
+    await settle();
+    // The engine frees up, but playback has paused before a new render starts.
+    rerender({ engineBusy: false, playing: false });
+    await settle();
+    expect(result.current.status).toBe("waiting");
+    expect(result.current.isBusy()).toBe(false);
+  });
+
   it("does not start a second render for a section it already finished", async () => {
     const synthesis = controllableSynthesis([pcm(0.1)]);
     const { rerender } = setup(synthesis);

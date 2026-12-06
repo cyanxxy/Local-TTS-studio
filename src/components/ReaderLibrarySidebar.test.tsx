@@ -333,7 +333,7 @@ describe("ReaderLibrarySidebar", () => {
         expect(anchor.download).toBe("Moby-Dick-annotations.json");
         expect(createObjectURL.mock.calls[0][0].type).toBe("application/json;charset=utf-8");
         act(() => {
-          vi.advanceTimersByTime(1);
+          vi.advanceTimersByTime(30_000);
         });
         expect(revokeObjectURL).toHaveBeenCalledWith("blob:annotations");
         expect(anchor.isConnected).toBe(false);
@@ -417,5 +417,114 @@ describe("ReaderLibrarySidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export audio for Ending" }));
     expect(onExportChapter).toHaveBeenCalledWith(book.chapters[1].id);
     expect(props.onJumpToOffset).not.toHaveBeenCalled();
+  });
+
+  describe("note edits and Escape", () => {
+    const noted: ReaderDocumentRecord = {
+      ...readerDocument,
+      notes: [{
+        id: "note-1",
+        text: "First thought",
+        quote: "",
+        textOffset: 0,
+        chapterId: null,
+        sectionId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      }],
+    };
+
+    function renderSidebar(overrides: Partial<ComponentProps<typeof ReaderLibrarySidebar>> = {}) {
+      const props: ComponentProps<typeof ReaderLibrarySidebar> = {
+        open: true,
+        documents: [noted],
+        activeDocument: noted,
+        currentTextOffset: 0,
+        clock: new PlaybackClock(),
+        onClose: vi.fn(),
+        onOpenDocument: vi.fn(),
+        onNewDocument: vi.fn(),
+        onDeleteDocument: vi.fn(),
+        onUpdateMetadata: vi.fn(),
+        onJumpToOffset: vi.fn(),
+        onAddBookmark: vi.fn(),
+        onRemoveBookmark: vi.fn(),
+        onAddNote: vi.fn(),
+        onUpdateNote: vi.fn(),
+        onRemoveNote: vi.fn(),
+        tab: "notes",
+        onTabChange: vi.fn(),
+        ...overrides,
+      };
+      return { props, ...render(<ReaderLibrarySidebar {...props} />) };
+    }
+
+    it("saves an unblurred note edit when the drawer closes with Escape", () => {
+      const { props } = renderSidebar();
+      const textarea = screen.getByRole("textbox", { name: "Edit note" });
+      fireEvent.change(textarea, { target: { value: "  Edited thought  " } });
+
+      fireEvent.keyDown(textarea, { key: "Escape" });
+
+      expect(props.onUpdateNote).toHaveBeenCalledTimes(1);
+      expect(props.onUpdateNote).toHaveBeenCalledWith("note-1", "Edited thought");
+      expect(props.onClose).toHaveBeenCalled();
+    });
+
+    it("saves a pending note edit when the parent closes the drawer or leaves the tab", () => {
+      const { props, rerender } = renderSidebar();
+      fireEvent.change(screen.getByRole("textbox", { name: "Edit note" }), { target: { value: "Closed from outside" } });
+
+      rerender(<ReaderLibrarySidebar {...props} open={false} />);
+
+      expect(props.onUpdateNote).toHaveBeenCalledTimes(1);
+      expect(props.onUpdateNote).toHaveBeenCalledWith("note-1", "Closed from outside");
+    });
+
+    it("saves a pending note edit on unmount, once, and not again after a blur save", () => {
+      const first = renderSidebar();
+      fireEvent.change(screen.getByRole("textbox", { name: "Edit note" }), { target: { value: "Unmounted" } });
+      first.unmount();
+      expect(first.props.onUpdateNote).toHaveBeenCalledWith("note-1", "Unmounted");
+
+      const second = renderSidebar();
+      const textarea = screen.getByRole("textbox", { name: "Edit note" });
+      fireEvent.change(textarea, { target: { value: "Blurred" } });
+      fireEvent.blur(textarea);
+      second.unmount();
+      expect(second.props.onUpdateNote).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not save an edit that changed nothing", () => {
+      const { props } = renderSidebar();
+      const textarea = screen.getByRole("textbox", { name: "Edit note" });
+      fireEvent.change(textarea, { target: { value: "First thought " } });
+
+      fireEvent.keyDown(textarea, { key: "Escape" });
+
+      expect(props.onUpdateNote).not.toHaveBeenCalled();
+    });
+
+    it("clears a filled search field on Escape instead of closing the drawer", () => {
+      const { props } = renderSidebar({ tab: "search" });
+      const search = screen.getByRole("searchbox");
+      fireEvent.change(search, { target: { value: "short" } });
+
+      fireEvent.keyDown(search, { key: "Escape" });
+      expect(search).toHaveValue("");
+      expect(props.onClose).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(search, { key: "Escape" });
+      expect(props.onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not close the drawer when Escape cancels an IME composition", () => {
+      const { props } = renderSidebar({ tab: "search" });
+      const search = screen.getByRole("searchbox");
+
+      fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
+
+      expect(props.onClose).not.toHaveBeenCalled();
+    });
   });
 });

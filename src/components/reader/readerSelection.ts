@@ -41,6 +41,19 @@ function articleOffset(root: HTMLElement, container: Node, offset: number): numb
   return blockStart(paragraph) + prefix.toString().length;
 }
 
+/**
+ * Where a range that ends outside any paragraph (in a heading, say) really
+ * ends: the end of the last paragraph before that point.
+ */
+function endOfParagraphBefore(root: HTMLElement, container: Node): number | null {
+  let end: number | null = null;
+  for (const paragraph of root.querySelectorAll<HTMLElement>("[data-block-start]")) {
+    if (!(paragraph.compareDocumentPosition(container) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    end = blockStart(paragraph) + (paragraph.textContent?.length ?? 0);
+  }
+  return end;
+}
+
 /** The current document selection, if it lies inside the reading article. */
 export function readArticleSelection(root: HTMLElement, textLength: number): ArticleSelection | null {
   const selection = window.getSelection();
@@ -49,7 +62,11 @@ export function readArticleSelection(root: HTMLElement, textLength: number): Art
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
   const start = articleOffset(root, range.startContainer, range.startOffset);
   if (start === null) return null;
-  const end = range.collapsed ? start : articleOffset(root, range.endContainer, range.endOffset) ?? start;
+  const end = range.collapsed
+    ? start
+    : articleOffset(root, range.endContainer, range.endOffset)
+      ?? endOfParagraphBefore(root, range.endContainer)
+      ?? start;
   return {
     start: clamp(start, 0, textLength),
     end: clamp(Math.max(start, end), 0, textLength),

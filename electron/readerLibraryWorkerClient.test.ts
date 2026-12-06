@@ -1,13 +1,16 @@
 // @vitest-environment node
 
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MessagePortMain } from "electron";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ReaderLibraryWorkerClient } from "./readerLibraryWorkerClient";
+import {
+  READER_LIBRARY_MAX_CONCURRENT_SAVES,
+  ReaderLibraryWorkerClient,
+} from "./readerLibraryWorkerClient";
 
 class TestMessagePort extends EventEmitter {
   peer: TestMessagePort | null = null;
@@ -39,6 +42,18 @@ class TestMessagePort extends EventEmitter {
       this.peer.closed = true;
       this.peer.emit("close");
     }
+  }
+}
+
+/** A port whose renderer end is gone: every call throws, the way a closed MessagePortMain does. */
+class ClosedPort extends TestMessagePort {
+  override postMessage(): void {
+    throw new Error("Port is closed.");
+  }
+
+  override close(): void {
+    this.closed = true;
+    throw new Error("Port is closed.");
   }
 }
 
@@ -349,5 +364,123 @@ describe("ReaderLibraryWorkerClient", () => {
       "Reader library worker is unavailable.",
     );
     await crashed.close();
+  });
+
+  it("refuses audio saves whose chunk count is not a real integer", async () => {
+    const metadata = {
+      cacheKey: JSON.stringify(["count-document", "section-1"]),
+      documentId: "count-document",
+      sectionId: "section-1",
+    };
+    for (const chunkCount of [null, "", "1", true, [], [1], 1.5, Number.NaN, -1, 16_385, undefined]) {
+      const [mainPort, rendererPort] = createPortPair();
+      const failed = waitForPortError(rendererPort);
+      client.saveAudio(mainPort as unknown as MessagePortMain, metadata, chunkCount);
+      expect(await failed).toBe("Invalid Reader audio stream request.");
+      expect(mainPort.closed).toBe(true);
+    }
+  });
+
+  it("caps concurrent audio saves and accepts new ones once a slot frees up", async () => {
+    const metadata = (index: number) => ({
+      cacheKey: JSON.stringify(["cap-document", `section-${index}`]),
+      documentId: "cap-document",
+      sectionId: `section-${index}`,
+    });
+    const open: TestMessagePort[] = [];
+    for (let index = 0; index < READER_LIBRARY_MAX_CONCURRENT_SAVES; index += 1) {
+      const [mainPort] = createPortPair();
+      client.saveAudio(mainPort as unknown as MessagePortMain, metadata(index), 1);
+      open.push(mainPort);
+    }
+
+    const [extraPort, extraRenderer] = createPortPair();
+    const refused = waitForPortError(extraRenderer);
+    client.saveAudio(extraPort as unknown as MessagePortMain, metadata(99), 1);
+    expect(await refused).toMatch(/too many/i);
+    expect(extraPort.closed).toBe(true);
+    expect(open.every((port) => !port.closed)).toBe(true);
+
+    open[0].close();
+    const [retryPort, retryRenderer] = createPortPair();
+    const accepted = new Promise<void>((resolve) => {
+      retryRenderer.on("message", ({ data }: { data: { type?: string } }) => {
+        if (data.type === "ready") resolve();
+      });
+    });
+    client.saveAudio(retryPort as unknown as MessagePortMain, metadata(100), 1);
+    await accepted;
+  });
+
+  it("survives ports that are already closed when streams are failed", async () => {
+    const first = new ClosedPort();
+    const second = new ClosedPort();
+    const metadata = (id: string) => ({
+      cacheKey: JSON.stringify(["closed-document", id]),
+      documentId: "closed-document",
+      sectionId: id,
+    });
+    client.saveAudio(first as unknown as MessagePortMain, metadata("a"), 1);
+    client.saveAudio(second as unknown as MessagePortMain, metadata("b"), 1);
+    // The worker's "ready" answers land on closed ports; that must not throw.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await expect(client.close()).resolves.toBeUndefined();
+    expect(first.closed).toBe(true);
+    expect(second.closed).toBe(true);
+  });
+
+  it("terminates a worker that stops answering and reports why", async () => {
+    const wedgedPath = path.join(directory, "wedged.cjs");
+    await writeFile(
+      wedgedPath,
+      'require("node:worker_threads").parentPort.on("message", () => {});',
+    );
+    const failures: Array<Error | null> = [];
+    const wedged = new ReaderLibraryWorkerClient(
+      wedgedPath,
+      path.join(directory, "wedged.sqlite3"),
+      (failure) => failures.push(failure),
+      { requestTimeoutMs: 50 },
+    );
+    const [mainPort, rendererPort] = createPortPair();
+    const streamFailed = waitForPortError(rendererPort);
+    wedged.saveAudio(mainPort as unknown as MessagePortMain, {
+      cacheKey: JSON.stringify(["wedged-document", "section-1"]),
+      documentId: "wedged-document",
+      sectionId: "section-1",
+    }, 1);
+
+    await expect(wedged.request("listDocuments")).rejects.toThrow(/stopped responding/);
+    expect(await streamFailed).toMatch(/stopped responding/);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.message).toMatch(/stopped responding/);
+    await expect(wedged.request("listDocuments")).rejects.toThrow("Reader library worker is unavailable.");
+    await wedged.close();
+    expect(failures).toHaveLength(1);
+  });
+
+  it("tells its owner about a crash before the worker's exit event", async () => {
+    const failures: Array<Error | null> = [];
+    const crashed = new ReaderLibraryWorkerClient(workerPath, "", (failure) => failures.push(failure));
+    await expect(crashed.request("listDocuments")).rejects.toThrow(/database path/);
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.message).toMatch(/database path/);
+    await crashed.close();
+    expect(failures).toHaveLength(1);
+  });
+
+  it("reports a clean close without a failure", async () => {
+    const failures: Array<Error | null> = [];
+    const closing = new ReaderLibraryWorkerClient(
+      workerPath,
+      path.join(directory, "closing.sqlite3"),
+      (failure) => failures.push(failure),
+    );
+    await closing.request("listDocuments");
+    await closing.close();
+
+    expect(failures).toEqual([null]);
   });
 });

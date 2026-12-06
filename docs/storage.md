@@ -59,8 +59,24 @@ instead of rewriting the whole document row. Reads merge the two: the newer of
 the row and the progress inside the document record wins. The main process
 keeps only the known progress fields (ids are bounded to 512 characters) and
 clamps a timestamp to 2 seconds ahead of the clock so a future-dated row
-cannot block later writes. On the web the same record is a `progress:<id>` key
-in the settings store.
+cannot block later writes. Document and audio timestamps are clamped the same
+way, on write and when compared with a stored row, so a clock that once ran
+ahead cannot leave every later save silently stale. On the web the same record
+is a `progress:<id>` key in the settings store.
+
+Two more additions follow the same pattern and also leave `user_version` at 1:
+
+- `deleted_documents` (`id`, `deleted_at`) records each deleted document id.
+  A `saveDocument` for a recorded id is ignored, so a debounced save that
+  arrives after the delete cannot bring the book back. Entries older than 30
+  days are pruned on open and on delete.
+- `reader_audio.last_accessed_at` is bumped on every `getAudio` and is what the
+  audio LRU evicts by, so a section that is played often but written once is
+  kept. Rows from older builds are backfilled from `updated_at`. The staleness
+  check still compares `updated_at`.
+
+Section audio and the active-document setting are only written for a document
+that exists; a save for a missing document is dropped (the audio regenerates).
 
 Document records may also carry optional `highlights[]`
 (`{id, start, end, color, quote, createdAt, updatedAt}`) and `cover`
@@ -70,7 +86,20 @@ are validated on load (safe-integer offsets, duplicate ids keep the first, a
 quote re-anchors over its own length).
 
 The connection enables foreign keys, WAL journaling, a five-second busy
-timeout, and normal synchronous durability. Document and audio writes reject
+timeout, normal synchronous durability, and a 64 MiB `journal_size_limit`, so
+a large audio write does not leave the WAL file that size. New databases use
+incremental auto-vacuum, and a bounded `incremental_vacuum` runs after audio
+is pruned or a document or its audio is deleted (it has no effect on databases
+created before this change).
+
+If the file cannot be opened because it is corrupt or not a SQLite database,
+it is moved aside, with its `-wal` and `-shm` files, to
+`reader-library.corrupt-<timestamp>.sqlite3` and a fresh database is created.
+Other open failures, such as a schema newer than this build supports, are
+reported unchanged. After a worker failure the main process waits before
+starting another, backing off from 5 seconds to at most 60, instead of starting
+one per call. Requests that get no answer within 60 seconds fail and the
+worker is restarted, and at most four section-audio saves may stream at once. Document and audio writes reject
 older snapshots so a delayed renderer write cannot replace a newer one. Writes
 that carry an equal timestamp are the same logical snapshot, so the last one
 wins — matching the IndexedDB backend the web Reader uses.
@@ -85,8 +114,9 @@ delete would reinsert an entry belonging to no document.
 Renderers hold Reader edits behind a debounce timer for up to a second. Quitting
 asks every open window to write those out and waits for them before the worker
 stops accepting work, because closing the worker first left the last edit
-rejected and silently discarded. A window that never answers cannot delay the
-quit past its bounded flush window. Closing a window or a browser tab flushes
+rejected and silently discarded. The flush also writes the section audio the
+Reader is holding, and waits for audio saves already in flight. A window that
+never answers cannot delay the quit past its bounded flush window. Closing a window or a browser tab flushes
 the same way, on both targets.
 
 ## Generated-audio cache writes

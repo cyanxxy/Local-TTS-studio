@@ -73,13 +73,18 @@ describe("useReaderMediaSession", () => {
     expect(mediaSession.options!.nowPlaying?.artwork).toEqual([{ src: cover, type: "image/jpeg" }]);
   });
 
-  it("is on only while the Reader shows a book with audio", () => {
+  it("is on only while the Reader shows a book", () => {
     setup();
     expect(mediaSession.options!.enabled).toBe(true);
     setup({ active: false });
     expect(mediaSession.options!.enabled).toBe(false);
-    setup({}, 0, 0);
+    setup({ document: null });
     expect(mediaSession.options!.enabled).toBe(false);
+  });
+
+  it("stays on while the player is briefly empty between sections", () => {
+    setup({}, 0, 0);
+    expect(mediaSession.options!.enabled).toBe(true);
   });
 
   it("plays or pauses only when the state differs, so a key press never toggles the wrong way", () => {

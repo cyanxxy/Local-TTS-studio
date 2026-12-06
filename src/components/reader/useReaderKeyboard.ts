@@ -18,8 +18,18 @@ interface UseReaderKeyboardOptions {
 }
 
 function isTextEntry(target: EventTarget | null): boolean {
+  // `isContentEditable` also covers contenteditable="" and "plaintext-only";
+  // the selector keeps the check working where it is not implemented.
   return target instanceof HTMLElement
-    && target.closest("input, textarea, select, [contenteditable='true']") !== null;
+    && (target.isContentEditable
+      || target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null);
+}
+
+/** Widgets that use the arrow keys themselves, even when rendered inside the reading pane. */
+const ARROW_KEY_WIDGETS = "[role='toolbar'], [role='menu'], [role='menubar'], [role='listbox'], [role='tablist'], [role='radiogroup'], [role='slider']";
+
+function isInArrowKeyWidget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(ARROW_KEY_WIDGETS) !== null;
 }
 
 function dialogOf(target: EventTarget | null): HTMLElement | null {
@@ -92,8 +102,11 @@ export function useReaderKeyboard({
     const inReader = target === document.body
       || (target instanceof Node && !!scrollerRef.current?.contains(target));
     if (!inReader) return;
+    // The selection toolbar lives inside the reading pane and its arrows move
+    // between its buttons; and with text selected, arrows are for the
+    // selection (or for dismissing it), not for turning the page.
+    if (isInArrowKeyWidget(target) || hasSelectionIn(scrollerRef.current)) return;
     if (step) {
-      if (hasSelectionIn(scrollerRef.current)) return;
       event.preventDefault();
       onStep(...step);
       return;

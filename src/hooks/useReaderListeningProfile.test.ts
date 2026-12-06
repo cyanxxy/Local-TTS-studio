@@ -203,6 +203,36 @@ describe("useReaderListeningProfile", () => {
     expect(none.updateListening).not.toHaveBeenCalled();
   });
 
+  it("builds a second change made in the same tick on the first, not on the last render's profile", () => {
+    const { result, updateListening } = setup({
+      document: withProfile({ engine: "kokoro", voice: "am_adam", playbackRate: 1.25, updatedAt: 1 }),
+      engineId: "kokoro",
+    });
+    act(() => {
+      result.current.remember({ voice: "af_nova" });
+      result.current.remember({ playbackRate: 1.5 });
+    });
+    expect(updateListening).toHaveBeenCalledTimes(2);
+    expect(updateListening).toHaveBeenLastCalledWith(expect.objectContaining({
+      engine: "kokoro",
+      voice: "af_nova",
+      playbackRate: 1.5,
+    }));
+  });
+
+  it("starts from the stored profile again once the record catches up", () => {
+    const stored = { engine: "kokoro" as const, voice: "am_adam", playbackRate: 1.25, updatedAt: 1 };
+    const { result, updateListening, rerender } = setup({ document: withProfile(stored), engineId: "kokoro" });
+    act(() => result.current.remember({ voice: "af_nova" }));
+    // Another tab's edit, or the library's own write, replaces the record.
+    rerender({
+      document: withProfile({ ...stored, voice: "af_heart", updatedAt: 2 }),
+      engineId: "kokoro",
+    });
+    act(() => result.current.remember({ playbackRate: 2 }));
+    expect(updateListening).toHaveBeenLastCalledWith(expect.objectContaining({ voice: "af_heart", playbackRate: 2 }));
+  });
+
   it("keeps `remember` while playback only moves the book's progress", () => {
     const listening = { engine: "kokoro", voice: "af_heart", updatedAt: 1 } as ReaderListeningProfile;
     const playing = withProfile(listening);

@@ -538,8 +538,16 @@ function nearestReaderSectionBoundary(text: string, start: number, end: number):
   for (const match of window.matchAll(/\n{2,}/g)) {
     candidates.push(minimum + (match.index ?? 0) + match[0].length);
   }
-  for (const match of window.matchAll(/[.!?]["'’”)]*\s+/g)) {
+  // CJK and full-width enders end a sentence without a following space.
+  for (const match of window.matchAll(/[.!?]["'’”)]*\s+|[。！？…]["'’”)」』）]*\s*/g)) {
     candidates.push(minimum + (match.index ?? 0) + match[0].length);
+  }
+  // Without a paragraph or sentence end, a single line break still beats a
+  // mid-line cut.
+  if (candidates.length === 0) {
+    for (const match of window.matchAll(/\n/g)) {
+      candidates.push(minimum + (match.index ?? 0) + 1);
+    }
   }
 
   if (candidates.length > 0) {
@@ -549,7 +557,13 @@ function nearestReaderSectionBoundary(text: string, start: number, end: number):
   }
 
   const whitespace = text.slice(minimum, maximum).lastIndexOf(" ");
-  return whitespace >= 0 ? minimum + whitespace + 1 : maximum;
+  if (whitespace >= 0) return minimum + whitespace + 1;
+  // A hard cut must not land between the halves of a surrogate pair.
+  const high = text.charCodeAt(maximum - 1);
+  const low = text.charCodeAt(maximum);
+  return maximum < end && high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff
+    ? maximum - 1
+    : maximum;
 }
 
 /** Build deterministic, paragraph-aligned working sections for a book. */
@@ -693,8 +707,12 @@ export function normalizeReaderDocumentRecord(document: ReaderDocumentRecord): R
   const listeningProfile = normalizeReaderListeningProfile(listening);
   const progressOffset = Math.max(0, Math.min(document.text.length, document.progress?.textOffset ?? 0));
   const progressChapter = chapterAtOffset(chapters, progressOffset);
-  const progressSection = sections.find((section) => section.id === document.progress?.sectionId)
-    ?? readerSectionAtOffset(sections, progressOffset);
+  // A stored section id only counts while the offset still lies inside it;
+  // otherwise the offset is the source of truth.
+  const storedSection = sections.find((section) => section.id === document.progress?.sectionId);
+  const progressSection = storedSection && progressOffset >= storedSection.start && progressOffset < storedSection.end
+    ? storedSection
+    : readerSectionAtOffset(sections, progressOffset);
 
   return {
     ...record,
