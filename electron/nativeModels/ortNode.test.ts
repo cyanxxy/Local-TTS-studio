@@ -48,6 +48,8 @@ describe("ORT Node worker set-up", () => {
       graphOptimizationLevel: "all",
       intraOpNumThreads: 3,
       interOpNumThreads: 2,
+      // The arena's doubling regions crash Electron's allocator; see createCpuSessionOptions.
+      enableCpuMemArena: false,
     });
   });
 });

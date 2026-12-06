@@ -26,6 +26,14 @@ All notable changes to Open TTS are documented here.
 
 ### Fixed
 
+- The second Audio8 generation in a session crashed the whole desktop app
+  (SIGTRAP in ONNX Runtime's `BFCArena::Extend`). Audio8 runs in a worker
+  thread of Electron's main process, where malloc is Chromium's PartitionAlloc,
+  and PartitionAlloc ends the process instead of failing an allocation it
+  refuses. ONNX Runtime's CPU memory arena grew by ever larger contiguous
+  regions (256 MiB, 512 MiB, then 1 GiB by the second generation), and is now
+  off for every native model. Audio8 keeps its speed and output, its memory
+  drops back between generations, and four generations in a row now complete.
 - Kitten never ran on the GPU: the shared StyleTTS runtime imported the default
   `onnxruntime-web` entry, which needs the JSEP WASM build, while the app serves
   the asyncify build, so every WebGPU session failed and Kitten fell back to
