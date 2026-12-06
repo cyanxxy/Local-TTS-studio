@@ -12,7 +12,7 @@
  *
  * Attribution: the inference procedure below (prompt layout, the two-stage
  * slow/fast sampling loop, the KV-cache update scheme, and the codec decode) is
- * adapted from Audio8's Apache-2.0 reference runtime, as credited in the README
+ * adapted from Audio8's Apache-2.0 reference runtime, as credited in docs/credits.md
  * model table. The Open TTS additions are the caching, integrity, cancellation
  * and worker-protocol layers around it.
  */

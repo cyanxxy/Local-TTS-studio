@@ -86,7 +86,7 @@ src/
 2. Implement the runtime. A browser engine adds a worker under `src/workers/` built on `src/workers/kit` (see below) and a pinned manifest in `src/workers/manifests/` (generate it with `node scripts/pin-hf-assets.mjs --repo ... --revision ... --include ... --name ... --out ...`; `--check` verifies it). A native ONNX engine adds an `electron/nativeModels` descriptor and asset table, a worker built on `startNativeModelWorker`, and a client subclass of `NativeModelWorkerClient`. A Rust-bridge engine implements `ws::Backend` in the bridge, keeps its payload validation in a model-free `request.rs` in `rust/bridge-core`.
 3. Provide an `EngineRuntime` (`src/shared/engineRuntime.ts`) and register it in the orchestrator (`useEngineOrchestrator`), plus its settings type in `EngineSynthesisSettings`.
 4. Add the new id to every exhaustive switch over engines, notably `src/lib/readerListening.ts` (the Reader listening profiles); these switches have no default branch, so TypeScript fails the build until the new id is handled.
-5. Add credits (the descriptor's `credits`), the README model and credits tables, and the model table in `docs/user-guide.md`, then run `npm run lint`, `npm run typecheck`, and the tests.
+5. Add credits (the descriptor's `credits`), the README model table, `docs/credits.md`, and the model table in `docs/user-guide.md`, then run `npm run lint`, `npm run typecheck`, and the tests.
 
 ### SynthesisApp shell and session
 
