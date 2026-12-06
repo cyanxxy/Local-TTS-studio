@@ -305,10 +305,13 @@ export class KittenRuntime {
   async synthesize(text: string, voiceKey: string, speed: number): Promise<KittenSynthesis> {
     const styles = this.styles.get(voiceKey);
     if (!styles) throw new Error(`Kitten voice ${voiceKey} is not loaded.`);
-    // kokoro-js's number rules, as the Paradee front end applies them: eSpeak
-    // alone reads "$4.50" as "dollar four point five zero" and 1984 as
-    // "nineteen hundred eighty four".
-    const phonemized = kittenMisakiPhonemes(await phonemizeKeepingPunctuation(text, this.phonemize, { prepareRun: spellOutNumbers }));
+    // kokoro-js's number rules (money, decimals, times, ranges): eSpeak alone
+    // reads "$4.50" as "dollar four point five zero" and "in 1984" as
+    // "nineteen hundred eighty four". Only four-digit numbers with a year cue
+    // are said as years; "1250 people" stays a quantity.
+    const phonemized = kittenMisakiPhonemes(await phonemizeKeepingPunctuation(text, this.phonemize, {
+      prepareRun: (run) => spellOutNumbers(run, { years: "contextual" }),
+    }));
     const tokens = tokenizeKittenPhonemes(phonemized.phonemes, this.vocabulary);
     if (tokens.ids.length > STYLE_TTS_MAX_INPUT_TOKENS) throw new ChunkTooLongError(tokens.ids.length);
     if (!tokens.ids.some((id) => !this.silentIds.has(id))) {

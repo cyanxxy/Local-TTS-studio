@@ -130,6 +130,25 @@ function pointNumber(value: string): string {
   return `${whole} point ${fraction.split("").join(" ")}`;
 }
 
+const MONTH_NAMES = "January|February|March|April|May|June|July|August|September|October|November|December"
+  + "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec";
+/** Words right before a four-digit number that make it a year rather than a quantity. */
+const YEAR_CUE_BEFORE = new RegExp(
+  `(?:\\b(?:in|since|from|until|till|before|after|during|circa|year|early|late|mid|${MONTH_NAMES})\\.?(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?)\\s+$`,
+  "i",
+);
+const YEAR_CUE_AFTER = /^\s*(?:AD|BC|BCE|CE)\b/;
+
+export interface NumberRuleOptions {
+  /**
+   * "all" (kokoro-js): every four-digit number is said as a year ("1250" ->
+   * "12 50"). "contextual": only a decade ("1980s") or a number after a year
+   * cue ("in 1984", "March 1999") or before an era ("1066 AD"); other
+   * four-digit numbers are quantities, left for eSpeak to read.
+   */
+  years?: "all" | "contextual";
+}
+
 /**
  * kokoro-js 1.2.1's number rules (Apache-2.0), in its order: years and clock
  * times split the way they are said ("1984" -> "19 84", "10:05" -> "10 oh 5"),
@@ -138,8 +157,20 @@ function pointNumber(value: string): string {
  * may apply it to each run separately (phonemizeKeepingPunctuation's
  * prepareRun) without moving source offsets.
  */
-export function spellOutNumbers(text: string): string {
-  return spellOutCurrency(text.replace(/\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g, splitNumber))
+export function spellOutNumbers(text: string, { years = "all" }: NumberRuleOptions = {}): string {
+  const withYearsAndTimes = text.replace(
+    /\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g,
+    (match: string, offset: number) => {
+      const isYearCandidate = /^\d{4}s?$/.test(match);
+      if (isYearCandidate && years === "contextual" && !match.endsWith("s")
+        && !YEAR_CUE_BEFORE.test(text.slice(0, offset))
+        && !YEAR_CUE_AFTER.test(text.slice(offset + match.length))) {
+        return match;
+      }
+      return splitNumber(match);
+    },
+  );
+  return spellOutCurrency(withYearsAndTimes)
     .replace(/\d*\.\d+/g, pointNumber)
     .replace(/(?<=\d)-(?=\d)/g, " to ");
 }

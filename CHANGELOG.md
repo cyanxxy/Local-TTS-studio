@@ -15,8 +15,10 @@ All notable changes to Open TTS are documented here.
   size downloads the first time one of its voices is used, and only one size
   is kept in memory. Text goes through eSpeak NG and is rewritten into the
   misaki phonemes the models were trained on, using the same table as Paradee
-  (now shared in `src/lib/misakiPhonemes.ts`). Years, times, decimals and
-  money are spelled out the kokoro-js way, and exact per-word timings are
+  (now shared in `src/lib/misakiPhonemes.ts`). Money, times, decimals and
+  ranges are spelled out the kokoro-js way, and a four-digit number is said as
+  a year only with a year cue ("in 1984", "March 1999", "the 1980s"), so
+  "1250 people" stays a quantity. Exact per-word timings are
   kept. A saved Kitten 0.8 voice falls back to Nano · Eleanor, and the 0.8
   files are pruned from the cache. The other languages Kitten TTS 2 supports
   are not offered yet, because the app ships an English-only eSpeak build.
@@ -32,8 +34,9 @@ All notable changes to Open TTS are documented here.
   and PartitionAlloc ends the process instead of failing an allocation it
   refuses. ONNX Runtime's CPU memory arena grew by ever larger contiguous
   regions (256 MiB, 512 MiB, then 1 GiB by the second generation), and is now
-  off for every native model. Audio8 keeps its speed and output, its memory
-  drops back between generations, and four generations in a row now complete.
+  off for every native model. Four generations in a row now complete in the
+  app; in plain Node the speed and output were unchanged and memory drops back
+  between generations (the speed inside Electron was not compared).
 - Kitten never ran on the GPU: the shared StyleTTS runtime imported the default
   `onnxruntime-web` entry, which needs the JSEP WASM build, while the app serves
   the asyncify build, so every WebGPU session failed and Kitten fell back to

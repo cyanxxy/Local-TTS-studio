@@ -40,7 +40,7 @@ type NewEngine = (typeof NEW_ENGINES)[number];
 
 /** The voice each engine is set to speak, and what its worker reports at LOAD. */
 const SETUP: Record<NewEngine, { voice: string; samplingRate: number; reported: string[]; backend: "wasm" | "webgpu" }> = {
-  kitten: { voice: "Luna", samplingRate: 24_000, reported: ["Bella", "Luna"], backend: "webgpu" },
+  kitten: { voice: "mini:diana", samplingRate: 24_000, reported: ["nano:eleanor", "mini:diana"], backend: "webgpu" },
   paradee: { voice: "heart", samplingRate: 24_000, reported: ["heart"], backend: "wasm" },
   piper: { voice: "en_US-libritts-high#12", samplingRate: 22_050, reported: ["en_US-libritts-high"], backend: "wasm" },
 };
@@ -192,8 +192,8 @@ describe("Kitten, Paradee and Piper through the engine orchestrator", () => {
       await waitFor(() => expect(result.current.runtimes[engine].modelState.ready).toBe(true));
 
       expect(worker(engine)?.loads).toHaveLength(1);
-      // Piper downloads the voice it will speak first; the others have one model to fetch.
-      expect(worker(engine)?.loads[0]).toMatchObject(engine === "piper" ? { preferredVoice: voice } : {});
+      // Piper downloads the voice, and Kitten the size, it will speak first; the others have one model to fetch.
+      expect(worker(engine)?.loads[0]).toMatchObject(engine === "piper" || engine === "kitten" ? { preferredVoice: voice } : {});
       expect(result.current.runtimes[engine].modelState.backend).toBe(backend);
       expect(result.current.browser.voices[engine]).toEqual(reported);
       expect(result.current.surfaceEngineSettings[engine]).toEqual({ voice });

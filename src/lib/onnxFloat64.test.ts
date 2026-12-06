@@ -59,6 +59,19 @@ describe("castFloat64ToFloat32", () => {
     expect(plain).toEqual(copy);
   });
 
+  it("rewrites float64 Casts inside If, Loop and Scan bodies, at any depth", () => {
+    const inner = [...node("Cast", "deep", [attribute("to", 11)])];
+    const loopBody = [...node("Cast", "body", [attribute("to", 11)]), ...node("If", "nested", [lengthField(5, [...textField(1, "then_branch"), ...lengthField(6, inner)])])];
+    const scanBodies = lengthField(5, [...textField(1, "bodies"), ...lengthField(11, node("Cast", "listed", [attribute("to", 11)])), ...lengthField(11, node("Cast", "kept", [attribute("to", 1)]))]);
+    const bytes = model([
+      node("Loop", "loop", [lengthField(5, [...textField(1, "body"), ...lengthField(6, loopBody)])]),
+      lengthField(1, [...textField(4, "Scan"), ...scanBodies]),
+    ]);
+
+    expect(castFloat64ToFloat32(bytes)).toBe(3);
+    expect(castFloat64ToFloat32(bytes)).toBe(0);
+  });
+
   it("rejects bytes that are not a protobuf", () => {
     expect(() => castFloat64ToFloat32(new TextEncoder().encode("not a graph"))).toThrow(/ONNX model/);
     expect(() => castFloat64ToFloat32(model([node("Cast", "a", [attribute("to", 11)])]).subarray(0, 20))).toThrow("Truncated ONNX model.");

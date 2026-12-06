@@ -19,6 +19,9 @@ const NODE_OP_TYPE = 4;
 const NODE_ATTRIBUTE = 5;
 const ATTRIBUTE_NAME = 1;
 const ATTRIBUTE_INT = 3;
+/** AttributeProto.g and .graphs: the bodies of If, Loop and Scan nodes. */
+const ATTRIBUTE_GRAPH = 6;
+const ATTRIBUTE_GRAPHS = 11;
 const ONNX_FLOAT = 1;
 const ONNX_DOUBLE = 11;
 
@@ -85,30 +88,44 @@ function text(bytes: Uint8Array, field: Field): string {
   return decoder.decode(bytes.subarray(field.start, field.end));
 }
 
+/** Rewrite the Cast-to-DOUBLE attributes of one GraphProto and of every subgraph inside it. */
+function rewriteGraph(model: Uint8Array, start: number, end: number): number {
+  let rewritten = 0;
+  for (const node of fields(model, start, end)) {
+    if (node.field !== GRAPH_NODE || node.wire !== WIRE_LENGTH) continue;
+    const nodeFields = [...fields(model, node.start, node.end)];
+    const opType = nodeFields.find((entry) => entry.field === NODE_OP_TYPE && entry.wire === WIRE_LENGTH);
+    const isCast = opType !== undefined && text(model, opType) === "Cast";
+    for (const attribute of nodeFields) {
+      if (attribute.field !== NODE_ATTRIBUTE || attribute.wire !== WIRE_LENGTH) continue;
+      const attributeFields = [...fields(model, attribute.start, attribute.end)];
+      for (const subgraph of attributeFields) {
+        if ((subgraph.field === ATTRIBUTE_GRAPH || subgraph.field === ATTRIBUTE_GRAPHS) && subgraph.wire === WIRE_LENGTH) {
+          rewritten += rewriteGraph(model, subgraph.start, subgraph.end);
+        }
+      }
+      if (!isCast) continue;
+      const name = attributeFields.find((entry) => entry.field === ATTRIBUTE_NAME && entry.wire === WIRE_LENGTH);
+      const to = attributeFields.find((entry) => entry.field === ATTRIBUTE_INT && entry.wire === WIRE_VARINT);
+      if (!name || text(model, name) !== "to" || to?.value !== ONNX_DOUBLE || to.end - to.start !== 1) continue;
+      // 11 and 1 are both one-byte varints, so the rewrite keeps every length.
+      model[to.start] = ONNX_FLOAT;
+      rewritten += 1;
+    }
+  }
+  return rewritten;
+}
+
 /**
- * Rewrite every Cast-to-DOUBLE in the top-level graph of `model` to a
- * Cast-to-FLOAT, in place. Returns how many casts were rewritten.
+ * Rewrite every Cast-to-DOUBLE in the graph of `model`, including the bodies
+ * of If, Loop and Scan nodes, in place. Returns how many casts were rewritten.
+ * Model-local functions (ModelProto.functions) are not scanned; the pinned
+ * Kitten graphs have none.
  */
 export function castFloat64ToFloat32(model: Uint8Array): number {
   let rewritten = 0;
   for (const graph of fields(model, 0, model.length)) {
-    if (graph.field !== MODEL_GRAPH || graph.wire !== WIRE_LENGTH) continue;
-    for (const node of fields(model, graph.start, graph.end)) {
-      if (node.field !== GRAPH_NODE || node.wire !== WIRE_LENGTH) continue;
-      const nodeFields = [...fields(model, node.start, node.end)];
-      const opType = nodeFields.find((entry) => entry.field === NODE_OP_TYPE && entry.wire === WIRE_LENGTH);
-      if (!opType || text(model, opType) !== "Cast") continue;
-      for (const attribute of nodeFields) {
-        if (attribute.field !== NODE_ATTRIBUTE || attribute.wire !== WIRE_LENGTH) continue;
-        const attributeFields = [...fields(model, attribute.start, attribute.end)];
-        const name = attributeFields.find((entry) => entry.field === ATTRIBUTE_NAME && entry.wire === WIRE_LENGTH);
-        const to = attributeFields.find((entry) => entry.field === ATTRIBUTE_INT && entry.wire === WIRE_VARINT);
-        if (!name || text(model, name) !== "to" || to?.value !== ONNX_DOUBLE || to.end - to.start !== 1) continue;
-        // 11 and 1 are both one-byte varints, so the rewrite keeps every length.
-        model[to.start] = ONNX_FLOAT;
-        rewritten += 1;
-      }
-    }
+    if (graph.field === MODEL_GRAPH && graph.wire === WIRE_LENGTH) rewritten += rewriteGraph(model, graph.start, graph.end);
   }
   return rewritten;
 }

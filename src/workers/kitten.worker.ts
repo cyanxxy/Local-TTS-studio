@@ -125,6 +125,10 @@ const engine: PhonemeEngine = {
       backend: first.backend,
       voices: KITTEN_VOICES.map((voice) => voice.id),
       sampleRate: KITTEN_SAMPLE_RATE,
+      // Planned for the backend READY reports, which the Reader's passage
+      // preview also uses, so their offsets always agree. A size opened later
+      // on another backend keeps that plan: the WebGPU limit (300 characters)
+      // stays within the graphs' token limit on WASM, only slower to first audio.
       planChunks: (text) => chunkKittenText(text, first.backend),
       pendingDownloadBytes(voiceValue) {
         const model = kittenModel(resolveKittenVoice(voiceValue).size);
