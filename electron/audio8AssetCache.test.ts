@@ -84,7 +84,7 @@ describe("Audio8AssetCache", () => {
     await cache.ensure([asset], (value) => progress.push(value));
 
     expect(seen).toEqual([
-      `https://huggingface.co/Audio8/Audio8-TTS-Preview-0.6B-ONNX-INT4/resolve/${MODEL_REVISION}/${asset.file}`,
+      `https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4/resolve/${MODEL_REVISION}/${asset.file}`,
     ]);
     expect(fs.readFileSync(path.join(dir, asset.file))).toEqual(body);
     expect(partialFiles(dir, asset.file)).toEqual([]);
@@ -101,7 +101,7 @@ describe("Audio8AssetCache", () => {
     await cache.ensure([asset]);
 
     expect(seen[0]).toBe(
-      `https://huggingface.co/spaces/Audio8/Audio8-TTS-Preview-0.6B-ONNX-INT4/resolve/${VOICE_SPACE_REVISION}/${asset.file}`,
+      `https://huggingface.co/spaces/Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4/resolve/${VOICE_SPACE_REVISION}/${asset.file}`,
     );
     expect(fs.readFileSync(path.join(dir, asset.file))).toEqual(body);
   });

@@ -187,8 +187,8 @@ rules" dictionary. The v1 keys are left in place. A lexicon that does not fit
 the new limits (rules over 200 or 500 characters, or past 5,000 rules) is
 filtered rule by rule rather than failing, and the Creator panel shows a
 dismissible one-time notice. Browser model files are cached in Cache Storage
-under `transformers-cache-kitten-v1`, `-paradee-v1`, and `-piper-v1` (Piper
-holds every downloaded voice); the model-storage **Re-download** action deletes
+under `transformers-cache-kitten-v1`, `-paradee-v1`, and `-piper-v1` (Kitten
+holds every downloaded size and Piper every downloaded voice); the model-storage **Re-download** action deletes
 the whole cache for these engines.
 
 ## Cache limits and backup

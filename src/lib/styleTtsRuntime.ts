@@ -4,7 +4,7 @@
  * waveform, with the app-level asyncify WASM assets (never kokoro-js's nested
  * runtime).
  */
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import type { InferenceBackend, WorkerOutMessage } from "../types";
 import type { WordTiming } from "../workers/kit/emit";
 import { getSafeWasmThreadCount } from "./onnxRuntime";
@@ -37,6 +37,11 @@ export class ChunkTooLongError extends Error {
   }
 }
 
+/**
+ * The asyncify WASM build runs WebGPU only through the onnxruntime-web/webgpu
+ * entry these runtimes import; the default entry would need the JSEP build
+ * and fail every WebGPU session, silently leaving Kitten on the CPU.
+ */
 export function configureStyleTtsWasm(): void {
   ort.env.wasm.wasmPaths = TRANSFORMERS_ONNX_WASM_ASSETS.asyncify;
   ort.env.wasm.numThreads = getSafeWasmThreadCount(MAX_WASM_THREADS);

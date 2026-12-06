@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { createHash } from "node:crypto";
-import type * as Ort from "onnxruntime-web";
+import type * as Ort from "onnxruntime-web/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EspeakPhonemize } from "../lib/espeakPhonemizer";
 import { pinnedAssetUrl } from "../lib/pinnedModelAssets";
@@ -101,7 +101,7 @@ async function startWorker({ serve = {}, caches, stall = [] }: Setup = {}) {
   vi.stubGlobal("fetch", fetchMock);
 
   const sessions: Array<{ providers: unknown; model: string; run: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> }> = [];
-  vi.doMock("onnxruntime-web", async (importOriginal) => {
+  vi.doMock("onnxruntime-web/webgpu", async (importOriginal) => {
     const actual = await importOriginal<typeof Ort>();
     const create = vi.fn(async (model: Uint8Array, options: Ort.InferenceSession.SessionOptions) => {
       const run = vi.fn(async (feeds: Record<string, Ort.Tensor>) => {

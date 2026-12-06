@@ -34,7 +34,7 @@ Full details: [User guide](./docs/user-guide.md).
 | Model | Runs on | Highlights |
 |---|---|---|
 | **Kokoro-82M** | Web · Desktop | Default engine, 28 voices, WebGPU or WASM |
-| **Kitten TTS Nano 0.8** | Web · Desktop | 60 MB, eight English voices |
+| **Kitten TTS 2** | Web · Desktop | Pico, Nano and Mini (10–88 MB), 25 English voices, WebGPU or WASM |
 | **Paradee-8M** | Web · Desktop | 9 MB, starts almost instantly on the CPU |
 | **Piper** | Web · Desktop | Eight permissively licensed English voices |
 | **Supertonic 2 / 3** | Web / Desktop | 31 languages and expression tags (v3) |
@@ -122,11 +122,11 @@ Open TTS is a shell around other people's research. The models and runtimes are 
 |---|---|
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad | Default model, via the [`onnx-community`](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) export and [`kokoro-js`](https://github.com/hexgrad/kokoro) |
 | [Supertonic](https://huggingface.co/Supertone) by Supertone | Supertonic 2 (web) and 3 (desktop) |
-| [Kitten TTS Nano 0.8](https://huggingface.co/KittenML/kitten-tts-nano-0.8-fp32) by KittenML | Small English model (Apache-2.0) |
+| [Kitten TTS 2](https://huggingface.co/KittenML/kitten-tts-2-nano) (Pico, Nano, Mini) by KittenML | Small English models (Apache-2.0) |
 | [Paradee-8M](https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.0) by Sahil Mahendrakar | 9 MB voice distilled from Kokoro `af_heart` (Apache-2.0) |
 | [Piper](https://github.com/rhasspy/piper) voices by rhasspy | English voices from [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) (MIT); LibriVox and LJ Speech datasets are public domain, and **LibriTTS** by Zen et al. ([OpenSLR 60](https://www.openslr.org/60/)) is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX) by Resemble AI | Zero-shot cloning with expression tags (MIT) |
-| [Audio8 TTS](https://huggingface.co/Audio8/Audio8-TTS-Preview-0.6B-ONNX-INT4) by Audio8 | Native ONNX INT4 model, runtime adapted from Audio8's Apache-2.0 reference |
+| [Audio8 TTS](https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4) by Audio8 (Edge0) | Native ONNX INT4 model, runtime adapted from Audio8's Apache-2.0 reference |
 | [NeuTTS](https://github.com/neuphonic/neutts-air) by Neuphonic | Nano and Air voices via the `neutts` Rust crate |
 | [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by the Qwen team | Desktop voice model (Apache-2.0), with [`mlx-community`](https://huggingface.co/mlx-community) 6-bit conversions on Apple Silicon |
 | [`qwen3-tts-rs`](https://github.com/second-state/qwen3_tts_rs) by Michael Yuan (Second State) · [MLX fork](https://github.com/badlogic/qwen3_tts_rs) by Mario Zechner | Rust implementation of Qwen3-TTS and its MLX backend. Open TTS vendors Mario's fork, which adds the quantized MLX layers the 6-bit models need, and patches it ([notes](./rust/vendor/qwen3-tts-rs/OPEN_TTS_VENDOR.md)) |

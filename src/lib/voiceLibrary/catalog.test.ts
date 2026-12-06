@@ -65,6 +65,8 @@ describe("engine catalog", () => {
     expect(new Set(catalog.map((voice) => voice.key)).size).toBe(catalog.length);
     const audio8 = catalog.find((voice) => voice.engineId === "audio8" && voice.voiceId === "arthur");
     expect(audio8).toMatchObject({ language: "English", gender: "male" });
+    const kitten = catalog.find((voice) => voice.engineId === "kitten" && voice.voiceId === "mini:diana");
+    expect(kitten).toMatchObject({ name: "Diana", language: "English", gender: "female", group: "Mini · 82M · 88 MB" });
   });
 });
 
@@ -89,7 +91,8 @@ describe("library entries and filtering", () => {
   it("searches names, tags, transcripts and design descriptions", () => {
     expect(filterCatalog(all, { query: "AUDIOBOOK" }).map((voice) => voice.name)).toEqual(["Heart, brisk"]);
     expect(filterCatalog(all, { query: "hello there" }).map((voice) => voice.name)).toEqual(["My voice"]);
-    expect(filterCatalog(all, { query: "gravelly" }).map((voice) => voice.name)).toEqual(["Gravel"]);
+    // Kitten TTS 2 Pico's Frank is a "grizzled war veteran, gravelly" built-in voice.
+    expect(filterCatalog(all, { query: "gravelly" }).map((voice) => voice.name)).toEqual(["Gravel", "Frank"]);
     expect(filterCatalog(all, { query: "no such voice" })).toEqual([]);
   });
 

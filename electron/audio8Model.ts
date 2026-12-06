@@ -16,14 +16,19 @@
 
 import type { NativeModelDescriptor } from "./nativeModels/descriptor";
 
-export const AUDIO8_MODEL_ID = "Audio8/Audio8-TTS-Preview-0.6B-ONNX-INT4";
+/**
+ * Audio8's Hugging Face organisation was renamed to Edge0; the Hub serves the
+ * same commits under the new name, so only the ids changed, not the revisions
+ * or the cache layout.
+ */
+export const AUDIO8_MODEL_ID = "Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4";
 export const AUDIO8_MODEL_REVISION = "818569c6b832118ad68d61bbd873abe250fcd68a";
 
 /**
  * Voice profiles are published from the Space of the same name rather than the
  * model repository, and are pinned to their own revision.
  */
-export const AUDIO8_VOICE_SPACE_ID = "Audio8/Audio8-TTS-Preview-0.6B-ONNX-INT4";
+export const AUDIO8_VOICE_SPACE_ID = "Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4";
 export const AUDIO8_VOICE_SPACE_REVISION = "6417ebaafc996620bebc3eb27cde0d5acb19f13b";
 
 /** Directory name under `userData/local-model-cache`. */

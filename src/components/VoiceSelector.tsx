@@ -201,7 +201,11 @@ export function VoiceSelector({
   for (const entry of voices) {
     (groups[entry.group ?? "Other"] ??= []).push(entry);
   }
-  const selectedLabel = voices.find((entry) => entry.id === voice)?.label ?? voice;
+  const selected = voices.find((entry) => entry.id === voice);
+  const selectedLabel = selected?.label ?? voice;
+  // Kitten TTS 2's groups are model sizes and its voice names repeat across
+  // them, so the trigger names the size too.
+  const selectedGroup = activeModel === "kitten" ? selected?.group?.split(" · ")[0] : undefined;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -228,7 +232,10 @@ export function VoiceSelector({
           aria-controls={open ? menuId : undefined}
           className="w-full flex items-center gap-2 px-3 py-2.5 text-sm rounded-xl border border-border bg-text-primary/[0.04] text-text-primary transition-all duration-200 hover:bg-text-primary/[0.07] active:scale-[0.98]"
         >
-          <span className="flex-1 text-left">{selectedLabel}</span>
+          <span className="flex-1 text-left">
+            {selectedLabel}
+            {selectedGroup && <>{" "}<span className="text-text-muted">· {selectedGroup}</span></>}
+          </span>
           <ChevronDown
             size={14}
             className={`text-text-muted transition-transform duration-200 flex-shrink-0 ${open ? "rotate-180" : ""}`}
@@ -273,7 +280,10 @@ export function VoiceSelector({
                           : "text-text-secondary hover:bg-text-primary/[0.07] hover:text-text-primary"
                       }`}
                     >
-                      {entry.label}
+                      <span className="text-left">
+                        {entry.label}
+                        {entry.detail && <span className="block text-2xs font-normal text-text-muted">{entry.detail}</span>}
+                      </span>
                       {entry.id === voice && <Check size={12} className="text-accent flex-shrink-0" />}
                     </button>
                   ))}

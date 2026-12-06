@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { MODELS } from "../constants";
@@ -76,17 +76,27 @@ describe("VoiceSelector", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("renders Kitten's eight voices with their gender and calls onVoiceChange", () => {
+  it("lists Kitten TTS 2's voices in a section per size, with descriptions, and names the size on the trigger", () => {
     const onVoiceChange = vi.fn();
-    render(<VoiceSelector activeModel="kitten" voice="Bella" onVoiceChange={onVoiceChange} kokoroVoices={[]} />);
+    render(<VoiceSelector activeModel="kitten" voice="nano:eleanor" onVoiceChange={onVoiceChange} kokoroVoices={[]} />);
 
-    expect(screen.getAllByRole("button")).toHaveLength(8);
-    expect(screen.getByRole("button", { name: /Bella/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /Bella/ })).toHaveTextContent("English · Female");
-    expect(screen.getByRole("button", { name: /Leo/ })).toHaveTextContent("English · Male");
+    const trigger = screen.getByRole("button", { name: "Eleanor · Nano" });
+    fireEvent.click(trigger);
 
-    fireEvent.click(screen.getByRole("button", { name: /Leo/ }));
-    expect(onVoiceChange).toHaveBeenCalledWith("Leo");
+    const menu = screen.getByRole("menu", { name: "Select voice" });
+    expect(within(menu).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "Pico · 7.2M · 10 MB",
+      "Nano · 17M · 23 MB",
+      "Mini · 82M · 88 MB",
+    ]);
+    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(25);
+    const nano = within(menu).getByRole("group", { name: "Nano · 17M · 23 MB" });
+    expect(within(nano).getByRole("menuitemradio", { name: /Eleanor/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(nano).getByRole("menuitemradio", { name: /Eleanor/ })).toHaveTextContent("English · Somber historian · Female");
+
+    const mini = within(menu).getByRole("group", { name: "Mini · 82M · 88 MB" });
+    fireEvent.click(within(mini).getByRole("menuitemradio", { name: /Max/ }));
+    expect(onVoiceChange).toHaveBeenCalledWith("mini:max");
   });
 
   it("shows Paradee's single voice", () => {

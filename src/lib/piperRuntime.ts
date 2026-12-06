@@ -14,7 +14,7 @@
  * digital silence and no duration output to cut by (measured with the
  * en_US-kristin-medium graph), so batched rows cannot be trimmed reliably.
  */
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import { chunkPiperText, PIPER_MAX_CHUNK_CHARACTERS } from "./phonemeModels";
 import { phonemizeKeepingPunctuation, type EspeakPhonemize } from "./espeakPhonemizer";
 import { isEnglishEspeakVoice } from "./piperVoices";
