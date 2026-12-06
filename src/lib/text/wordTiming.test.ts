@@ -72,4 +72,32 @@ describe("estimateWordRanges CJK", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("attaches leading punctuation to the first word of a CJK token", () => {
+    const text = "「『我喜欢」";
+    const ranges = estimateWordRanges(text, 0, 0, 4);
+    expect(ranges[0].word.startsWith("「『")).toBe(true);
+    expect(ranges[0].start).toBe(0);
+    expect(ranges.map((range) => range.word).join("")).toBe(text);
+  });
+
+  it("keeps a CJK token with no word-like segment as one word", () => {
+    const ranges = estimateWordRanges("a ⺀", 0, 0, 2);
+    expect(ranges.map((range) => [range.word, range.start])).toEqual([["a", 0], ["⺀", 2]]);
+  });
+
+  it("falls back when Intl.Segmenter throws and groups Latin letters inside a CJK token", async () => {
+    vi.resetModules();
+    const throwingSegmenter = function Segmenter() {
+      throw new RangeError("unsupported");
+    };
+    vi.stubGlobal("Intl", Object.create(Intl, { Segmenter: { value: throwingSegmenter } }));
+    try {
+      const { estimateWordRanges: estimateWithBrokenSegmenter } = await import("./wordTiming");
+      const ranges = estimateWithBrokenSegmenter("我abc果", 0, 0, 3);
+      expect(ranges.map((range) => [range.word, range.start])).toEqual([["我", 0], ["abc", 1], ["果", 4]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

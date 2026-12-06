@@ -74,7 +74,7 @@ function splitToken(token: string, tokenStart: number): Array<{ text: string; in
     ? Array.from(segmenter.segment(token), (part) => ({
       text: part.segment,
       index: part.index,
-      isWordLike: part.isWordLike ?? false,
+      isWordLike: part.isWordLike === true,
     }))
     : fallbackSegments(token);
 

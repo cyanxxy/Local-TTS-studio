@@ -132,6 +132,10 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}\rust\target
+      # The image's MSVC STL asserts a newer Clang than its LLVM (STL1000), which
+      # fails bindgen on llama.cpp. The installer steps set the same flag
+      # through scripts/rust-target-dir.mjs; Clippy runs cargo directly.
+      BINDGEN_EXTRA_CLANG_ARGS: -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - run: rustup toolchain install --no-self-update

@@ -32,12 +32,25 @@ export function resolveRustTargetDir(rootDir, platform = process.platform) {
  * supported one, and the Metal compiler defaults to a newer language version
  * (macOS 27: Metal 4.1) whose address-space rules the pinned MLX kernels
  * predate.
+ *
+ * On Windows it lets bindgen parse the MSVC headers with an older libclang.
+ * Each MSVC STL release asserts a minimum Clang (STL1000: 14.52 wants Clang 22)
+ * and fails the llama.cpp bindings when the LLVM on the machine is older. The
+ * bindings only need declarations, so the version check is skipped.
  */
+export const BINDGEN_STL_MISMATCH_ARG = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH";
+
 export function rustBuildEnv(rootDir) {
   const env = { ...process.env, CARGO_TARGET_DIR: resolveRustTargetDir(rootDir) };
   if (process.platform === "darwin" && !env.MACOSX_DEPLOYMENT_TARGET) {
     const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
     env.MACOSX_DEPLOYMENT_TARGET = packageJson.build.mac.minimumSystemVersion;
+  }
+  if (process.platform === "win32") {
+    const extraArgs = env.BINDGEN_EXTRA_CLANG_ARGS ?? "";
+    if (!extraArgs.includes(BINDGEN_STL_MISMATCH_ARG)) {
+      env.BINDGEN_EXTRA_CLANG_ARGS = `${extraArgs} ${BINDGEN_STL_MISMATCH_ARG}`.trim();
+    }
   }
   return env;
 }

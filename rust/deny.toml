@@ -27,6 +27,10 @@ ignore = [
     { id = "RUSTSEC-2026-0403", reason = "only reachable through tch's .npz reader, which the bridge never calls" },
     # paste is a proc macro pulled in by tokenizers; unmaintained, not unsafe.
     { id = "RUSTSEC-2024-0436", reason = "build-time proc macro via tokenizers; no maintained replacement upstream" },
+    # chrono is unmaintained, not unsafe. It comes in through hf-xet's
+    # xet-* crates and through patch-apply, a build dependency of
+    # llama-cpp-sys-4; no release of either drops it.
+    { id = "RUSTSEC-2026-0543", reason = "transitive via hf-xet and llama-cpp-sys-4's build script; no upstream release without chrono" },
 ]
 
 [licenses]
