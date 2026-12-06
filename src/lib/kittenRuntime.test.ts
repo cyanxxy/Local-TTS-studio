@@ -1,32 +1,43 @@
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import { describe, expect, it, vi } from "vitest";
-import type { EspeakPhonemize } from "./espeakPhonemizer";
+import { phonemizeKeepingPunctuation, type EspeakPhonemize } from "./espeakPhonemizer";
 import {
   chunkKittenText,
-  ensureTerminalPunctuation,
+  englishKittenVocabulary,
+  fadeKittenEdges,
   KITTEN_MAX_CHUNK_CHARACTERS,
+  kittenMisakiPhonemes,
   KittenRuntime,
+  kittenSilentIds,
+  kittenSpeechFrames,
   kittenWordTimings,
   tokenizeKittenPhonemes,
 } from "./kittenRuntime";
-import { KITTEN_VOICES, KittenStyleTable } from "./kittenVoices";
+import { KittenStyleTable } from "./kittenVoices";
 import { ChunkTooLongError, type StyleTtsSession } from "./styleTtsRuntime";
 
 const FRAME = 600;
 
-/** Stands in for eSpeak: lower-cased letters are valid Kitten symbols. */
+/** Entries of the pinned Kitten TTS 2 vocab.json (nano), plus mini's extra U+0289. */
+const VOCAB: ReadonlyMap<string, number> = new Map(Object.entries({
+  ";": 1, ":": 2, ",": 3, ".": 4, "!": 5, "?": 6, "—": 9, "…": 10, "\"": 11, "(": 12, ")": 13, "“": 14, "”": 15, " ": 16,
+  A: 24, I: 25, O: 31, a: 43, b: 44, d: 46, h: 50, i: 51, l: 54, m: 55, s: 61, t: 62, w: 65,
+  "ə": 83, "ɜ": 87, "ɹ": 123, "ˈ": 156, "ʕ": 7, "ʉ": 29,
+}));
+
+/** Stands in for eSpeak: lower-cased text, which the misaki table leaves alone for these letters. */
 const lowerCasePhonemize: EspeakPhonemize = async (text) => [text.toLowerCase()];
 
 function styleTables(): Map<string, KittenStyleTable> {
-  // Row r of every table starts with r, so tests can see which row was used.
-  const data = new Float32Array(400 * 256);
-  for (let row = 0; row < 400; row += 1) data[row * 256] = row;
-  return new Map(KITTEN_VOICES.map((voice) => [voice.styleKey, new KittenStyleTable({ shape: [400, 256], data }, voice.styleKey)]));
+  // Row r starts with r, so tests can see which row was used.
+  const data = new Float32Array(510 * 256);
+  for (let row = 0; row < 510; row += 1) data[row * 256] = row;
+  return new Map([["eleanor", new KittenStyleTable({ shape: [510, 256], data }, "eleanor")]]);
 }
 
 interface FakeOutputs {
   waveform: Float32Array;
-  duration?: number[];
+  durations?: number[];
 }
 
 function fakeSession(outputs: (feeds: Record<string, ort.Tensor>) => FakeOutputs) {
@@ -36,10 +47,10 @@ function fakeSession(outputs: (feeds: Record<string, ort.Tensor>) => FakeOutputs
     const waveform = new ort.Tensor("float32", result.waveform, [result.waveform.length]);
     vi.spyOn(waveform, "dispose").mockImplementation(() => disposed.push("waveform"));
     const tensors: Record<string, ort.Tensor> = { waveform };
-    if (result.duration) {
-      const duration = new ort.Tensor("int64", BigInt64Array.from(result.duration, BigInt), [result.duration.length]);
-      vi.spyOn(duration, "dispose").mockImplementation(() => disposed.push("duration"));
-      tensors.duration = duration;
+    if (result.durations) {
+      const durations = new ort.Tensor("int64", BigInt64Array.from(result.durations, BigInt), [result.durations.length]);
+      vi.spyOn(durations, "dispose").mockImplementation(() => disposed.push("durations"));
+      tensors.durations = durations;
     }
     return tensors as ort.InferenceSession.ReturnType;
   });
@@ -54,34 +65,73 @@ function framedWaveform(frameCount: number, loudStart: number, loudEnd: number):
   return samples;
 }
 
-describe("tokenizeKittenPhonemes", () => {
-  // Expected ids come from upstream's basic_english_tokenize + TextCleaner
-  // (kittenml/kittentts_legacy/onnx_model.py) run on the same strings.
-  it.each([
-    ["həlˈoʊ, wˈɜːld!", [0, 50, 83, 54, 156, 57, 135, 16, 3, 16, 65, 156, 87, 158, 54, 46, 16, 5, 10, 0]],
-    ["ɹˈɪðəm bˈʌʔn̩.", [0, 123, 156, 102, 81, 83, 55, 16, 44, 156, 138, 148, 56, 16, 175, 16, 4, 10, 0]],
-    [
-      "ðə “lˈɪɾəl” — ˈoʊpən… x1y",
-      [0, 81, 83, 16, 16, 54, 156, 102, 125, 83, 54, 16, 16, 9, 16, 156, 57, 135, 58, 83, 56, 16, 10, 16, 66, 67, 10, 0],
-    ],
-  ])("matches the Python front end for %s", (phonemes, ids) => {
-    expect(tokenizeKittenPhonemes(phonemes).ids).toEqual(ids);
+describe("kittenMisakiPhonemes", () => {
+  const espeak: Record<string, string> = { Hello: "həlˈoʊ", world: "wˈɜːld", Bye: "bˈaɪ", well: "wˈɛɫ" };
+  const fakeEspeak: EspeakPhonemize = async (text) => [espeak[text] ?? text];
+
+  it("rewrites each run in misaki's alphabet and collapses whitespace around punctuation", async () => {
+    const text = "Hello, world!\n\nBye";
+    const mapped = kittenMisakiPhonemes(await phonemizeKeepingPunctuation(text, fakeEspeak));
+
+    expect(mapped.phonemes).toBe("həlˈO, wˈɜɹld! bˈI");
+    // Every segment still covers its source range and points at its new phonemes.
+    expect(mapped.segments.map(({ textStart, textEnd, phonemeStart, phonemeEnd }) => [
+      text.slice(textStart, textEnd), mapped.phonemes.slice(phonemeStart, phonemeEnd),
+    ])).toEqual([["Hello", "həlˈO"], [", ", ", "], ["world", "wˈɜɹld"], ["!\n\n", "! "], ["Bye", "bˈI"]]);
   });
 
-  it("records where every id came from in the phoneme string", () => {
-    expect(tokenizeKittenPhonemes("ab, c")).toEqual({
-      ids: [0, 43, 44, 16, 3, 16, 45, 10, 0],
-      phonemeOffsets: [-1, 0, 1, -1, 2, -1, 4, -1, -1],
-    });
+  it("folds marks eSpeak emits that the vocab has no row for, as upstream's FOLD table does", async () => {
+    const mapped = kittenMisakiPhonemes(await phonemizeKeepingPunctuation("well", fakeEspeak));
+
+    expect(mapped.phonemes).toBe("wˈɛl");
   });
 });
 
-describe("ensureTerminalPunctuation", () => {
-  it("appends a comma like upstream ensure_punctuation, keeping existing prosodic marks", () => {
-    expect(ensureTerminalPunctuation("Hello there  ")).toBe("Hello there,");
-    expect(ensureTerminalPunctuation("Hello there.")).toBe("Hello there.");
-    expect(ensureTerminalPunctuation("Wait;")).toBe("Wait;");
-    expect(ensureTerminalPunctuation("   ")).toBe("   ");
+describe("tokenizeKittenPhonemes", () => {
+  it("wraps vocab symbols in [0] … [10, 0], dropping unknown symbols and the edges' whitespace", () => {
+    expect(tokenizeKittenPhonemes("  hˈi, wʃ!  ", VOCAB)).toEqual({
+      ids: [0, 50, 156, 51, 3, 16, 65, 5, 10, 0],
+      phonemeOffsets: [-1, 2, 3, 4, 5, 6, 7, 9, -1, -1],
+    });
+  });
+
+  it("filters English with the v1 symbol set, as upstream does on every size", () => {
+    expect(tokenizeKittenPhonemes("aʉ", englishKittenVocabulary(VOCAB)).ids).toEqual([0, 43, 10, 0]);
+    expect(tokenizeKittenPhonemes("aʉ", VOCAB).ids).toEqual([0, 43, 29, 10, 0]);
+  });
+});
+
+describe("kittenSilentIds", () => {
+  it("treats pads, the end marker, punctuation and spaces as silent, and phonemes on low ids as spoken", () => {
+    const silent = kittenSilentIds(VOCAB);
+
+    expect([...silent].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(silent.has(7)).toBe(false);
+  });
+});
+
+describe("kittenSpeechFrames", () => {
+  it("derives the samples per frame from the output and rejects durations that do not tile it", () => {
+    const ids = [0, 50, 10, 0];
+    const silent = kittenSilentIds(VOCAB);
+
+    expect(kittenSpeechFrames(new Float32Array(10 * 300).fill(0.5), ids, [2, 4, 2, 2], silent)).toEqual({ start: 0, end: 10, frameSamples: 300 });
+    expect(kittenSpeechFrames(new Float32Array(1001), ids, [2, 4, 2, 2], silent)).toBeNull();
+    expect(kittenSpeechFrames(new Float32Array(0), ids, [0, 0, 0, 0], silent)).toBeNull();
+  });
+});
+
+describe("fadeKittenEdges", () => {
+  it("fades about 5 ms in and out, never more than an eighth of the audio", () => {
+    const long = fadeKittenEdges(new Float32Array(2400).fill(1));
+    expect(long[0]).toBe(0);
+    expect(long[119]).toBe(1);
+    expect(long[60]).toBeCloseTo(60 / 119);
+    expect(long[2399]).toBe(0);
+    expect(long[1200]).toBe(1);
+
+    const short = fadeKittenEdges(new Float32Array(16).fill(1));
+    expect(Array.from(short)).toEqual([0, 1, ...Array(12).fill(1), 1, 0]);
   });
 });
 
@@ -103,120 +153,112 @@ describe("chunkKittenText", () => {
 });
 
 describe("KittenRuntime.synthesize", () => {
-  // "Hi there" becomes "hi there," → ids [0, h, i, ␠, t, h, e, r, e, ␠, ",", …, 0].
-  const durations = [30, 2, 2, 1, 2, 2, 2, 2, 2, 1, 3, 2, 4];
+  // "Hi Sam" becomes [0, h, i, ␠, s, a, m, …, 0].
+  const durations = [30, 2, 2, 1, 2, 2, 2, 4, 3];
   const frameCount = durations.reduce((sum, value) => sum + value, 0);
 
-  it("feeds ids, the length-indexed style row and the prior-scaled speed, then trims by duration", async () => {
-    const { session, run, disposed } = fakeSession(() => ({ waveform: framedWaveform(frameCount, 30, 45), duration: durations }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: { "expr-voice-2-f": 0.8 } }, lowerCasePhonemize);
+  it("feeds ids, the token-count style row and the speed, then trims by duration and fades the edges", async () => {
+    const { session, run, disposed } = fakeSession(() => ({ waveform: framedWaveform(frameCount, 30, 41), durations }));
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    const result = await runtime.synthesize("Hi there", "Bella", 1.1);
+    const result = await runtime.synthesize("Hi Sam", "eleanor", 1.1);
 
     const feeds = run.mock.calls[0][0];
-    expect(Array.from(feeds.input_ids.data as BigInt64Array, Number)).toEqual([0, 50, 51, 16, 62, 50, 47, 60, 47, 16, 3, 10, 0]);
-    expect(feeds.input_ids.dims).toEqual([1, 13]);
-    // Style row = len("Hi there,") = 9.
+    expect(Array.from(feeds.input_ids.data as BigInt64Array, Number)).toEqual([0, 50, 51, 16, 61, 43, 55, 10, 0]);
+    expect(feeds.input_ids.dims).toEqual([1, 9]);
+    // Style row = len(tokens) - 1 = 8.
     expect(feeds.style.dims).toEqual([1, 256]);
-    expect((feeds.style.data as Float32Array)[0]).toBe(9);
-    expect((feeds.speed.data as Float32Array)[0]).toBeCloseTo(0.88);
+    expect((feeds.style.data as Float32Array)[0]).toBe(8);
+    expect((feeds.speed.data as Float32Array)[0]).toBeCloseTo(1.1);
     expect(feeds.speed.dims).toEqual([1]);
 
-    // Speech is frames 30-44. The cut keeps a 3-frame margin before it (27) but
-    // never trims into the leading pad's end; after it, the margin (48) wins
-    // over the start of the trailing punctuation and pad tokens (45).
-    expect(result.audio.length).toBe((48 - 27) * FRAME);
+    // Speech is frames 30-40. The cut keeps a 3-frame margin before it (27),
+    // never past the leading pad's end; after it, the margin (44) wins over the
+    // start of the trailing end and pad tokens (41).
+    expect(result.audio.length).toBe((44 - 27) * FRAME);
     expect(result.audio.byteOffset).toBe(0);
     expect(result.audio.buffer.byteLength).toBe(result.audio.byteLength);
-    expect(result.audio[0]).toBe(0);
     expect(result.audio[3 * FRAME]).toBe(0.5);
     expect(result.durations).toEqual(durations);
     expect(result.wordTimings).toEqual([
       { start: 0, end: 2, startSec: 3 / 40, endSec: 7 / 40 },
-      { start: 3, end: 8, startSec: 8 / 40, endSec: 18 / 40 },
+      { start: 3, end: 6, startSec: 8 / 40, endSec: 14 / 40 },
     ]);
-    expect(disposed.sort()).toEqual(["duration", "waveform"]);
+    expect(disposed.sort()).toEqual(["durations", "waveform"]);
   });
 
   it("never trims past the leading pad or into spoken tokens, even when they are quiet", async () => {
-    const { session } = fakeSession(() => ({ waveform: framedWaveform(frameCount, 0, 34), duration: durations }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, lowerCasePhonemize);
+    const { session } = fakeSession(() => ({ waveform: framedWaveform(frameCount, 0, 34), durations }));
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    const result = await runtime.synthesize("Hi there", "Bella", 1);
+    const result = await runtime.synthesize("Hi Sam", "eleanor", 1);
 
-    // Loud from frame 0 keeps the start; quiet "there" still ends at frame 45.
-    expect(result.audio.length).toBe(45 * FRAME);
+    // Loud from frame 0 keeps the start; quiet "Sam" still ends at frame 41.
+    expect(result.audio.length).toBe(41 * FRAME);
   });
 
-  it("falls back to upstream's fixed 5000-sample trim when durations do not tile the waveform", async () => {
-    const { session } = fakeSession(() => ({ waveform: new Float32Array(9000).fill(0.25), duration: [1, 2, 3] }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, lowerCasePhonemize);
+  it("trims near-silence instead when durations do not line up with the tokens", async () => {
+    const waveform = new Float32Array(9000);
+    waveform.fill(0.25, 3000, 6000);
+    const { session } = fakeSession(() => ({ waveform, durations: [1, 2, 3] }));
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    const result = await runtime.synthesize("Hi there", "Bella", 1);
+    const result = await runtime.synthesize("Hi Sam", "eleanor", 1);
 
-    expect(result.audio.length).toBe(4000);
+    // 3000 loud samples plus a 50 ms margin on each side.
+    expect(result.audio.length).toBe(3000 + 2 * 1200);
     expect(result.wordTimings).toBeUndefined();
   });
 
-  it("uses the default voice for unknown ids and a prior of 1 when none is configured", async () => {
-    const { session, run } = fakeSession(() => ({ waveform: framedWaveform(frameCount, 30, 45), duration: durations }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: { "expr-voice-5-m": 0.5 } }, lowerCasePhonemize);
-
-    await runtime.synthesize("Hi there", "af_heart", 1);
-    await runtime.synthesize("Hi there", "Leo", 1);
-
-    expect((run.mock.calls[0][0].speed.data as Float32Array)[0]).toBe(1);
-    expect((run.mock.calls[1][0].speed.data as Float32Array)[0]).toBe(0.5);
-  });
-
-  it("spells out money before eSpeak, which would read $4.50 as dollar four point five zero", async () => {
+  it("spells out money, years and decimals per run before eSpeak, keeping word offsets", async () => {
     const phonemize = vi.fn(lowerCasePhonemize);
     const { session } = fakeSession((feeds) => {
       const frames = feeds.input_ids.dims[1] * 2;
-      return { waveform: new Float32Array(frames * FRAME).fill(0.5), duration: Array.from({ length: feeds.input_ids.dims[1] }, () => 2) };
+      return { waveform: new Float32Array(frames * FRAME).fill(0.5), durations: Array.from({ length: feeds.input_ids.dims[1] }, () => 2) };
     });
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, phonemize);
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, phonemize);
+    const text = "It cost $4.50 in 1984.";
 
-    const result = await runtime.synthesize("It cost $4.50 today.", "Bella", 1);
+    const result = await runtime.synthesize(text, "eleanor", 1);
 
-    expect(phonemize).toHaveBeenCalledWith("It cost 4 dollars and 50 cents today", "en-us");
+    expect(phonemize).toHaveBeenCalledWith("It cost 4 dollars and 50 cents in 19 84", "en-us");
     // eSpeak's words no longer line up one-to-one, so the run is shared out by source word length.
-    expect(result.wordTimings?.map(({ start, end }) => "It cost $4.50 today.".slice(start, end))).toEqual(["It", "cost", "$4.50", "today"]);
+    expect(result.wordTimings?.map(({ start, end }) => text.slice(start, end))).toEqual(["It", "cost", "$4.50", "in", "1984"]);
   });
 
   it("rejects chunks over the graph's token limit before inference", async () => {
     const { session, run } = fakeSession(() => ({ waveform: new Float32Array(0) }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, lowerCasePhonemize);
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    // 300 words plus the appended comma, joined by spaces, plus three markers.
-    const error = await runtime.synthesize("a ".repeat(300), "Bella", 1).catch((caught: unknown) => caught);
+    // 300 symbols, 299 spaces between them, and three markers.
+    const error = await runtime.synthesize("a ".repeat(300), "eleanor", 1).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ChunkTooLongError);
-    expect((error as ChunkTooLongError).tokenCount).toBe(604);
+    expect((error as ChunkTooLongError).tokenCount).toBe(602);
     expect(run).not.toHaveBeenCalled();
   });
 
   it("returns empty audio without inference when nothing would be spoken", async () => {
     const { session, run } = fakeSession(() => ({ waveform: new Float32Array(0) }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, lowerCasePhonemize);
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    await expect(runtime.synthesize("... !", "Bella", 1)).resolves.toEqual({ audio: new Float32Array(0), durations: [], wordTimings: [] });
+    await expect(runtime.synthesize("... !", "eleanor", 1)).resolves.toEqual({ audio: new Float32Array(0), durations: [], wordTimings: [] });
     expect(run).not.toHaveBeenCalled();
   });
 
   it("rejects non-finite audio and still disposes the outputs", async () => {
-    const { session, disposed } = fakeSession(() => ({ waveform: Float32Array.of(0, Number.NaN), duration: durations }));
-    const runtime = new KittenRuntime(session, styleTables(), { speedPriors: {} }, lowerCasePhonemize);
+    const { session, disposed } = fakeSession(() => ({ waveform: Float32Array.of(0, Number.NaN), durations }));
+    const runtime = new KittenRuntime(session, styleTables(), VOCAB, lowerCasePhonemize);
 
-    await expect(runtime.synthesize("Hi there", "Bella", 1)).rejects.toThrow("non-finite waveform");
-    expect(disposed.sort()).toEqual(["duration", "waveform"]);
+    await expect(runtime.synthesize("Hi Sam", "eleanor", 1)).rejects.toThrow("non-finite waveform");
+    expect(disposed.sort()).toEqual(["durations", "waveform"]);
   });
 
-  it("fails clearly when a voice's style table is missing and releases the session on dispose", async () => {
+  it("fails clearly when a voice's style pack is missing and releases the session on dispose", async () => {
     const { session } = fakeSession(() => ({ waveform: new Float32Array(0) }));
-    const runtime = new KittenRuntime(session, new Map(), { speedPriors: {} }, lowerCasePhonemize);
+    const runtime = new KittenRuntime(session, new Map(), VOCAB, lowerCasePhonemize);
 
-    await expect(runtime.synthesize("Hi", "Bella", 1)).rejects.toThrow("expr-voice-2-f is not loaded");
+    await expect(runtime.synthesize("Hi", "eleanor", 1)).rejects.toThrow("eleanor is not loaded");
     await runtime.dispose();
     expect(session.release).toHaveBeenCalledOnce();
   });
@@ -224,30 +266,28 @@ describe("KittenRuntime.synthesize", () => {
 
 describe("kittenWordTimings", () => {
   it("shares a run's exact span by source word length when eSpeak splits words differently", async () => {
-    const { phonemizeKeepingPunctuation } = await import("./espeakPhonemizer");
     const text = "I have 42,";
-    const phonemized = await phonemizeKeepingPunctuation(text, async (source) => [source.replace("42", "forty two").toLowerCase()]);
-    const tokens = tokenizeKittenPhonemes(phonemized.phonemes);
+    const phonemized = kittenMisakiPhonemes(await phonemizeKeepingPunctuation(text, async (source) => [source.replace("42", "fifty two").toLowerCase()]));
+    const tokens = tokenizeKittenPhonemes(phonemized.phonemes, VOCAB);
     const durations = tokens.ids.map(() => 2);
 
-    const timings = kittenWordTimings(text, phonemized, tokens, durations, { start: 0, end: durations.length * 2 });
+    const timings = kittenWordTimings(text, phonemized, tokens, durations, { start: 0, end: durations.length * 2, frameSamples: FRAME });
 
-    // The run's phonemes span frames 2-34 ("i" is token 1, the last "o" token 16).
-    const at = (fraction: number) => (2 + 32 * fraction) / 40;
+    // "i hav fifty twɔ": the run's tokens span frames 2-30 (the first "i" to the last kept symbol).
     expect(timings.map(({ start, end }) => text.slice(start, end))).toEqual(["I", "have", "42"]);
-    expect(timings[0].startSec).toBeCloseTo(at(0));
-    expect(timings[0].endSec).toBeCloseTo(at(1 / 7));
-    expect(timings[1].endSec).toBeCloseTo(at(5 / 7));
-    expect(timings[2].endSec).toBeCloseTo(at(1));
+    const first = timings[0].startSec;
+    const last = timings[2].endSec;
+    expect(first).toBeCloseTo(2 / 40);
+    expect(timings[0].endSec).toBeCloseTo(first + (last - first) / 7);
+    expect(timings[1].endSec).toBeCloseTo(first + (last - first) * 5 / 7);
   });
 
   it("clamps timings into the kept speech range", async () => {
-    const { phonemizeKeepingPunctuation } = await import("./espeakPhonemizer");
-    const phonemized = await phonemizeKeepingPunctuation("ab cd", lowerCasePhonemize);
-    const tokens = tokenizeKittenPhonemes(phonemized.phonemes);
+    const phonemized = kittenMisakiPhonemes(await phonemizeKeepingPunctuation("ab ad", lowerCasePhonemize));
+    const tokens = tokenizeKittenPhonemes(phonemized.phonemes, VOCAB);
     const durations = tokens.ids.map(() => 4);
 
-    const timings = kittenWordTimings("ab cd", phonemized, tokens, durations, { start: 8, end: 20 });
+    const timings = kittenWordTimings("ab ad", phonemized, tokens, durations, { start: 8, end: 20, frameSamples: FRAME });
 
     expect(timings).toEqual([
       { start: 0, end: 2, startSec: 0, endSec: 4 / 40 },

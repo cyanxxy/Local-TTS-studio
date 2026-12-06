@@ -896,7 +896,7 @@ describe("AdvancedReaderPage", () => {
   });
 
   it.each([
-    ["kitten", "Luna", "Luna", "Kitten TTS"],
+    ["kitten", "mini:diana", "Diana · Mini", "Kitten TTS 2"],
     ["paradee", "heart", "Heart", "Paradee"],
     ["piper", "en_US-libritts-high#12", "LibriTTS · High · Speaker 12", "Piper"],
   ] as const)("labels the voice button with %s's own voice and model names", (model, voice, voiceLabel, modelLabel) => {

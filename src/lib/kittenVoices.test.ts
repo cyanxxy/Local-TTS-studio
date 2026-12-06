@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   KITTEN_DEFAULT_VOICE,
+  KITTEN_MODELS,
   KITTEN_VOICES,
+  kittenModel,
+  kittenModelFiles,
   KittenStyleTable,
   parseKittenConfig,
+  parseKittenVocabulary,
   parseKittenVoices,
   parseNpz,
   resolveKittenVoice,
+  type KittenModel,
 } from "./kittenVoices";
 
 interface NpzEntry {
@@ -89,30 +94,56 @@ function zip(entries: NpzEntry[]): ArrayBuffer {
   return archive.buffer;
 }
 
-function voicesArchive(rows = 3): ArrayBuffer {
-  return zip(KITTEN_VOICES.map((voice, voiceIndex) => ({
-    name: `${voice.styleKey}.npy`,
+const NANO = kittenModel("nano");
+
+function voicesArchive(model: KittenModel = NANO, rows = 3): ArrayBuffer {
+  return zip(model.voices.map((voice, voiceIndex) => ({
+    name: `${voice.key}.npy`,
     data: npy([rows, 256], Array.from({ length: rows * 256 }, (_, index) => voiceIndex * 1000 + index)),
     zip64Local: true,
   })));
 }
 
-function configBuffer(value: unknown): ArrayBuffer {
+function jsonBuffer(value: unknown): ArrayBuffer {
   return new TextEncoder().encode(JSON.stringify(value)).buffer;
 }
 
-const PINNED_CONFIG = {
-  speed_priors: Object.fromEntries(KITTEN_VOICES.map((voice) => [voice.styleKey, voice.id === "Hugo" ? 0.9 : 0.8])),
-  voice_aliases: Object.fromEntries(KITTEN_VOICES.map((voice) => [voice.id, voice.styleKey])),
-};
+/** The parts of a pinned config.json the catalog checks. */
+function pinnedConfig(model: KittenModel) {
+  return {
+    type: "KITTEN2_TINY",
+    sample_rate: 24_000,
+    phonemizer: model.phonemizer,
+    languages: { en: { model_files: { int8: model.modelFile, int4: "x_int4.onnx" }, voices: model.voicesFile } },
+    voices: { en: model.voices.map((voice) => ({ key: voice.key, name: voice.name })) },
+  };
+}
 
-describe("Kitten voice catalog", () => {
-  it("lists the eight upstream aliases and resolves aliases, style keys and unknown ids", () => {
-    expect(KITTEN_VOICES.map((voice) => voice.id)).toEqual(["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]);
-    expect(KITTEN_DEFAULT_VOICE).toBe("Bella");
-    expect(resolveKittenVoice("Hugo").styleKey).toBe("expr-voice-4-m");
-    expect(resolveKittenVoice("expr-voice-5-f").id).toBe("Kiki");
-    expect(resolveKittenVoice("af_heart").id).toBe("Bella");
+describe("Kitten TTS 2 catalog", () => {
+  it("offers the three sizes, smallest first, each with its own pinned repository and English graph", () => {
+    expect(KITTEN_MODELS.map((model) => [model.size, model.manifest.repo, model.modelFile, model.phonemizer])).toEqual([
+      ["pico", "KittenML/kitten-tts-2-pico", "kitten_tts_2_pico_en.onnx", "v1"],
+      ["nano", "KittenML/kitten-tts-2-nano", "kitten_tts_2_nano_en.onnx", "v1"],
+      ["mini", "KittenML/kitten-tts-2-mini", "kitten_tts_2_mini.onnx", "v2"],
+    ]);
+    for (const model of KITTEN_MODELS) {
+      expect(Object.keys(model.manifest.files).sort()).toEqual([...kittenModelFiles(model)].sort());
+    }
+  });
+
+  it("lists each size's English voices with size-qualified ids", () => {
+    expect(KITTEN_VOICES).toHaveLength(4 + 10 + 11);
+    expect(kittenModel("pico").voices.map((voice) => voice.id)).toEqual(["pico:eleanor", "pico:edith", "pico:otis", "pico:frank"]);
+    expect(kittenModel("mini").voices.find((voice) => voice.key === "diana")).toMatchObject({ name: "Diana", gender: "female" });
+    expect(new Set(KITTEN_VOICES.map((voice) => voice.id)).size).toBe(KITTEN_VOICES.length);
+  });
+
+  it("defaults to Nano's Eleanor and resolves unknown ids, including Kitten 0.8's, to it", () => {
+    expect(KITTEN_DEFAULT_VOICE).toBe("nano:eleanor");
+    expect(resolveKittenVoice("mini:max")).toMatchObject({ size: "mini", key: "max", name: "Max" });
+    expect(resolveKittenVoice("Bella").id).toBe("nano:eleanor");
+    expect(resolveKittenVoice("pico:max").id).toBe("nano:eleanor");
+    expect(() => kittenModel("huge" as never)).toThrow("Unknown Kitten TTS 2 size huge");
   });
 });
 
@@ -180,50 +211,68 @@ describe("parseNpz", () => {
 });
 
 describe("parseKittenVoices", () => {
-  it("builds a style table per catalog voice and picks rows by text length", () => {
-    const tables = parseKittenVoices(voicesArchive());
-    const bella = tables.get("expr-voice-2-f")!;
+  it("builds a style pack per voice of the size and picks rows by token count", () => {
+    const tables = parseKittenVoices(voicesArchive(), NANO);
+    const eleanor = tables.get("eleanor")!;
 
-    expect(tables.size).toBe(8);
-    expect(bella.rows).toBe(3);
-    expect(bella.styleFor(0)[0]).toBe(0);
-    expect(bella.styleFor(1)[0]).toBe(256);
-    // Upstream clamps to the last row: min(len(text), rows - 1).
-    expect(bella.styleFor(399)[0]).toBe(512);
-    expect(bella.styleFor(399)).toHaveLength(256);
-    expect(tables.get("expr-voice-2-m")!.styleFor(0)[0]).toBe(1000);
+    expect(tables.size).toBe(10);
+    expect(eleanor.rows).toBe(3);
+    // Upstream: row = min(len(tokens) - 1, rows - 1).
+    expect(eleanor.styleFor(1)[0]).toBe(0);
+    expect(eleanor.styleFor(2)[0]).toBe(256);
+    expect(eleanor.styleFor(0)[0]).toBe(0);
+    expect(eleanor.styleFor(510)[0]).toBe(512);
+    expect(eleanor.styleFor(510)).toHaveLength(256);
+    expect(tables.get("martha")!.styleFor(1)[0]).toBe(1000);
   });
 
   it("returns a copy so a tensor can own the style row", () => {
-    const table = parseKittenVoices(voicesArchive()).get("expr-voice-3-f")!;
-    const style = table.styleFor(1);
+    const table = parseKittenVoices(voicesArchive(), NANO).get("serena")!;
+    const style = table.styleFor(2);
     style[0] = -1;
 
-    expect(table.styleFor(1)[0]).not.toBe(-1);
+    expect(table.styleFor(2)[0]).not.toBe(-1);
   });
 
-  it("requires every catalog voice and a 256-wide table", () => {
-    expect(() => parseKittenVoices(zip([{ name: "expr-voice-2-f.npy", data: npy([3, 256]) }]))).toThrow("no expr-voice-2-m table");
+  it("requires every voice of the size and a 256-wide pack", () => {
+    expect(() => parseKittenVoices(zip([{ name: "eleanor.npy", data: npy([3, 256]) }]), NANO)).toThrow("voices_en.npz has no martha voice");
+    expect(parseKittenVoices(voicesArchive(kittenModel("pico")), kittenModel("pico")).size).toBe(4);
     expect(() => new KittenStyleTable({ shape: [3, 128], data: new Float32Array(384) }, "x")).toThrow("expected [rows, 256]");
   });
 });
 
 describe("parseKittenConfig", () => {
-  it("reads per-voice speed priors from the pinned config", () => {
-    expect(parseKittenConfig(configBuffer(PINNED_CONFIG)).speedPriors).toMatchObject({
-      "expr-voice-4-m": 0.9,
-      "expr-voice-2-f": 0.8,
-    });
-    expect(parseKittenConfig(configBuffer({ voice_aliases: PINNED_CONFIG.voice_aliases })).speedPriors).toEqual({});
+  it.each(KITTEN_MODELS.map((model) => [model.size, model] as const))("accepts the pinned %s config", (_size, model) => {
+    expect(() => parseKittenConfig(jsonBuffer(pinnedConfig(model)), model)).not.toThrow();
   });
 
-  it("rejects invalid JSON, mismatched aliases and invalid priors", () => {
-    expect(() => parseKittenConfig(new TextEncoder().encode("{").buffer)).toThrow("invalid JSON");
-    expect(() => parseKittenConfig(configBuffer({}))).toThrow("no voice_aliases");
-    expect(() => parseKittenConfig(configBuffer({ voice_aliases: { ...PINNED_CONFIG.voice_aliases, Bella: "expr-voice-9-f" } })))
-      .toThrow("maps Bella to an unexpected voice");
-    expect(() => parseKittenConfig(configBuffer({ ...PINNED_CONFIG, speed_priors: 1 }))).toThrow("invalid speed_priors");
-    expect(() => parseKittenConfig(configBuffer({ ...PINNED_CONFIG, speed_priors: { "expr-voice-2-f": 0 } })))
-      .toThrow("invalid speed prior for expr-voice-2-f");
+  it("rejects configs that do not match the catalog", () => {
+    const config = pinnedConfig(NANO);
+    expect(() => parseKittenConfig(new TextEncoder().encode("{").buffer, NANO)).toThrow("invalid JSON");
+    expect(() => parseKittenConfig(jsonBuffer({ ...config, type: "KITTEN_0_8" }), NANO)).toThrow("not a Kitten TTS 2");
+    expect(() => parseKittenConfig(jsonBuffer({ ...config, sample_rate: 22_050 }), NANO)).toThrow("unexpected sample rate");
+    expect(() => parseKittenConfig(jsonBuffer({ ...config, phonemizer: "v2" }), NANO)).toThrow("phonemizer v2; expected v1");
+    expect(() => parseKittenConfig(jsonBuffer(pinnedConfig(kittenModel("pico"))), NANO)).toThrow("different English files");
+    expect(() => parseKittenConfig(jsonBuffer({ ...config, voices: { en: config.voices.en.slice(1) } }), NANO))
+      .toThrow("different English voices");
+    expect(() => parseKittenConfig(jsonBuffer({ ...config, voices: { en: [...config.voices.en].reverse() } }), NANO))
+      .toThrow("different English voices");
+  });
+});
+
+describe("parseKittenVocabulary", () => {
+  it("reads single symbols to positive ids", () => {
+    expect(parseKittenVocabulary(jsonBuffer({ a: 43, "ˈ": 156, " ": 16 }))).toEqual(new Map([["a", 43], ["ˈ", 156], [" ", 16]]));
+  });
+
+  it.each([
+    ["invalid JSON", "{", "invalid JSON"],
+    ["arrays", "[]", "not an object"],
+    ["empty vocabularies", "{}", "is empty"],
+    ["multi-symbol keys", JSON.stringify({ ab: 1 }), "invalid entry for \"ab\""],
+    ["the pad id", JSON.stringify({ a: 0 }), "invalid entry for \"a\""],
+    ["non-integer ids", JSON.stringify({ a: 1.5 }), "invalid entry"],
+  ])("rejects %s", (_label, text, message) => {
+    expect(() => parseKittenVocabulary(new TextEncoder().encode(text).buffer)).toThrow(message);
   });
 });

@@ -225,7 +225,9 @@ describe("pin-hf-assets manifests", () => {
   });
 
   it.each([
-    "src/workers/manifests/kitten.ts",
+    "src/workers/manifests/kittenMini.ts",
+    "src/workers/manifests/kittenNano.ts",
+    "src/workers/manifests/kittenPico.ts",
     "src/workers/manifests/kokoro.ts",
     "src/workers/manifests/paradee.ts",
     "src/workers/manifests/supertonic3.ts",

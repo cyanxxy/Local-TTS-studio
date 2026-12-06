@@ -1,33 +1,122 @@
 /**
- * Kitten TTS 0.8 voices: the friendly catalog, a strict reader for the pinned
- * voices.npz style tables, and config.json's aliases and speed priors.
+ * Kitten TTS 2 (KittenML, Apache-2.0) sizes and voices: the catalog the app
+ * offers, a strict reader for the pinned voices_en.npz style packs, and
+ * checks that the pinned config.json and vocab.json agree with that catalog.
+ *
+ * Each size is its own repository: pico and nano ship one graph per language,
+ * mini one graph for every language. The app ships an English-only eSpeak
+ * phonemizer, so only each size's English graph and voices are offered.
  */
+import type { PinnedAssetManifest } from "./pinnedModelFetch";
+import { KITTEN_MINI_ASSETS } from "../workers/manifests/kittenMini";
+import { KITTEN_NANO_ASSETS } from "../workers/manifests/kittenNano";
+import { KITTEN_PICO_ASSETS } from "../workers/manifests/kittenPico";
+
+export type KittenSize = "pico" | "nano" | "mini";
 
 export interface KittenVoice {
-  /** The id the app sends and READY lists: the upstream friendly alias. */
+  /** The id the app sends and READY lists: `<size>:<key>`, such as "nano:eleanor". */
   id: string;
-  /** The voices.npz table the alias resolves to. */
-  styleKey: string;
+  size: KittenSize;
+  /** The voices_en.npz entry and config.json voice key. */
+  key: string;
+  name: string;
+  /** Upstream's description, such as "Somber historian". */
+  description: string;
   gender: "female" | "male";
 }
 
-/** Upstream config.json voice_aliases order. */
-export const KITTEN_VOICES: readonly KittenVoice[] = [
-  { id: "Bella", styleKey: "expr-voice-2-f", gender: "female" },
-  { id: "Jasper", styleKey: "expr-voice-2-m", gender: "male" },
-  { id: "Luna", styleKey: "expr-voice-3-f", gender: "female" },
-  { id: "Bruno", styleKey: "expr-voice-3-m", gender: "male" },
-  { id: "Rosie", styleKey: "expr-voice-4-f", gender: "female" },
-  { id: "Hugo", styleKey: "expr-voice-4-m", gender: "male" },
-  { id: "Kiki", styleKey: "expr-voice-5-f", gender: "female" },
-  { id: "Leo", styleKey: "expr-voice-5-m", gender: "male" },
+export interface KittenModel {
+  size: KittenSize;
+  /** "Kitten TTS 2 Nano"; config.json's `name`. */
+  name: string;
+  params: string;
+  manifest: PinnedAssetManifest;
+  /** The int8 English graph (upstream's default weights). */
+  modelFile: string;
+  voicesFile: string;
+  configFile: string;
+  vocabFile: string;
+  /** config.json's phonemizer: v2 (mini) also folds a few symbols after filtering. */
+  phonemizer: "v1" | "v2";
+  voices: readonly KittenVoice[];
+}
+
+type VoiceRow = readonly [key: string, name: string, description: string, gender: KittenVoice["gender"]];
+
+function catalog(size: KittenSize, rows: readonly VoiceRow[]): KittenVoice[] {
+  return rows.map(([key, name, description, gender]) => ({ id: `${size}:${key}`, size, key, name, description, gender }));
+}
+
+/** config.json `voices.en` order for each size; upstream's descriptions without the gender suffix. */
+const PICO_VOICES: readonly VoiceRow[] = [
+  ["eleanor", "Eleanor", "Somber historian", "female"],
+  ["edith", "Edith", "Elderly grandmother, soft", "female"],
+  ["otis", "Otis", "Rumbling blues musician", "male"],
+  ["frank", "Frank", "Grizzled war veteran, gravelly", "male"],
 ];
-export const KITTEN_DEFAULT_VOICE = KITTEN_VOICES[0].id;
+const NANO_VOICES: readonly VoiceRow[] = [
+  ["eleanor", "Eleanor", "Somber historian", "female"],
+  ["martha", "Martha", "Weathered radio journalist", "female"],
+  ["serena", "Serena", "Gentle yoga instructor", "female"],
+  ["iris", "Iris", "Hushed museum guide", "female"],
+  ["grace", "Grace", "Soothing nurse", "female"],
+  ["edith", "Edith", "Elderly grandmother, soft", "female"],
+  ["otis", "Otis", "Rumbling blues musician", "male"],
+  ["vincent", "Vincent", "Hushed museum guide", "male"],
+  ["max", "Max", "Energetic sports announcer", "male"],
+  ["danny", "Danny", "Cheerful podcast host", "male"],
+];
+const MINI_VOICES: readonly VoiceRow[] = [
+  ["eleanor", "Eleanor", "Somber historian", "female"],
+  ["martha", "Martha", "Weathered radio journalist", "female"],
+  ["serena", "Serena", "Gentle yoga instructor", "female"],
+  ["iris", "Iris", "Hushed museum guide", "female"],
+  ["grace", "Grace", "Soothing nurse", "female"],
+  ["edith", "Edith", "Elderly grandmother, soft", "female"],
+  ["diana", "Diana", "Stern military officer", "female"],
+  ["otis", "Otis", "Rumbling blues musician", "male"],
+  ["vincent", "Vincent", "Hushed museum guide", "male"],
+  ["max", "Max", "Energetic sports announcer", "male"],
+  ["danny", "Danny", "Cheerful podcast host", "male"],
+];
+
+const COMMON_FILES = { voicesFile: "voices_en.npz", configFile: "config.json", vocabFile: "vocab.json" } as const;
+
+/** Smallest first: the order the voice picker groups them in. */
+export const KITTEN_MODELS: readonly KittenModel[] = [
+  {
+    size: "pico", name: "Kitten TTS 2 Pico", params: "7.2M", manifest: KITTEN_PICO_ASSETS,
+    modelFile: "kitten_tts_2_pico_en.onnx", ...COMMON_FILES, phonemizer: "v1", voices: catalog("pico", PICO_VOICES),
+  },
+  {
+    size: "nano", name: "Kitten TTS 2 Nano", params: "17M", manifest: KITTEN_NANO_ASSETS,
+    modelFile: "kitten_tts_2_nano_en.onnx", ...COMMON_FILES, phonemizer: "v1", voices: catalog("nano", NANO_VOICES),
+  },
+  {
+    size: "mini", name: "Kitten TTS 2 Mini", params: "82M", manifest: KITTEN_MINI_ASSETS,
+    modelFile: "kitten_tts_2_mini.onnx", ...COMMON_FILES, phonemizer: "v2", voices: catalog("mini", MINI_VOICES),
+  },
+];
+
+export const KITTEN_VOICES: readonly KittenVoice[] = KITTEN_MODELS.flatMap((model) => model.voices);
+export const KITTEN_DEFAULT_VOICE = "nano:eleanor";
 export const KITTEN_STYLE_DIMENSION = 256;
 
-/** Resolve an alias or a raw style key; anything unknown falls back to the default voice. */
+export function kittenModel(size: KittenSize): KittenModel {
+  const model = KITTEN_MODELS.find((entry) => entry.size === size);
+  if (!model) throw new Error(`Unknown Kitten TTS 2 size ${size}.`);
+  return model;
+}
+
+export function kittenModelFiles(model: KittenModel): string[] {
+  return [model.modelFile, model.voicesFile, model.configFile, model.vocabFile];
+}
+
+/** Resolve a voice id; anything unknown (including Kitten 0.8's "Bella") falls back to the default voice. */
 export function resolveKittenVoice(voice: string): KittenVoice {
-  return KITTEN_VOICES.find((entry) => entry.id === voice || entry.styleKey === voice) ?? KITTEN_VOICES[0];
+  return KITTEN_VOICES.find((entry) => entry.id === voice)
+    ?? KITTEN_VOICES.find((entry) => entry.id === KITTEN_DEFAULT_VOICE)!;
 }
 
 export interface NpyFloat32Array {
@@ -156,7 +245,7 @@ export function parseNpz(buffer: ArrayBuffer): Map<string, NpyFloat32Array> {
   return arrays;
 }
 
-/** One voice's [rows, 256] style table. Kitten picks the row from the chunk's character count. */
+/** One voice's [rows, 256] style pack. Kitten TTS 2 picks the row from the chunk's token count. */
 export class KittenStyleTable {
   readonly rows: number;
   private readonly data: Float32Array;
@@ -169,56 +258,74 @@ export class KittenStyleTable {
     this.data = array.data;
   }
 
-  /** Upstream: style row = min(len(text), rows - 1). Returns a copy the caller may hand to a tensor. */
-  styleFor(textLength: number): Float32Array {
-    const row = Math.max(0, Math.min(Math.floor(textLength), this.rows - 1));
+  /**
+   * Upstream: style row = min(len(tokens) - 1, rows - 1), where the tokens
+   * include both pads and the end marker. Returns a copy a tensor may own.
+   */
+  styleFor(tokenCount: number): Float32Array {
+    const row = Math.max(0, Math.min(Math.floor(tokenCount) - 1, this.rows - 1));
     return this.data.slice(row * KITTEN_STYLE_DIMENSION, (row + 1) * KITTEN_STYLE_DIMENSION);
   }
 }
 
-/** Build the style tables for every catalog voice; a missing voice is an error. */
-export function parseKittenVoices(buffer: ArrayBuffer): Map<string, KittenStyleTable> {
+/** Build the style packs for every voice of `model`; a missing voice is an error. */
+export function parseKittenVoices(buffer: ArrayBuffer, model: KittenModel): Map<string, KittenStyleTable> {
   const arrays = parseNpz(buffer);
   const tables = new Map<string, KittenStyleTable>();
-  for (const voice of KITTEN_VOICES) {
-    const array = arrays.get(voice.styleKey);
-    if (!array) throw new Error(`voices.npz has no ${voice.styleKey} table.`);
-    tables.set(voice.styleKey, new KittenStyleTable(array, voice.styleKey));
+  for (const voice of model.voices) {
+    const array = arrays.get(voice.key);
+    if (!array) throw new Error(`${model.voicesFile} has no ${voice.key} voice.`);
+    tables.set(voice.key, new KittenStyleTable(array, voice.key));
   }
   return tables;
 }
 
-export interface KittenConfig {
-  /** Multiplies the requested speed per style key (0.8-0.9 on nano); 1 when absent. */
-  speedPriors: Record<string, number>;
+function parseJson(buffer: ArrayBuffer, label: string): unknown {
+  try {
+    return JSON.parse(new TextDecoder().decode(buffer));
+  } catch {
+    throw new Error(`Kitten ${label} is invalid JSON.`);
+  }
 }
 
-/** Parse config.json and check its aliases agree with the built-in catalog. */
-export function parseKittenConfig(buffer: ArrayBuffer): KittenConfig {
-  let value: unknown;
-  try {
-    value = JSON.parse(new TextDecoder().decode(buffer));
-  } catch {
-    throw new Error("Kitten config.json is invalid JSON.");
+/**
+ * Check config.json against the catalog: the model type, sample rate,
+ * phonemizer, the English graph file and the English voice keys in order.
+ * The pinned digest already fixes the file; this guards the catalog against
+ * a repin that changed what the files mean.
+ */
+export function parseKittenConfig(buffer: ArrayBuffer, model: KittenModel): void {
+  const config = parseJson(buffer, "config.json") as {
+    type?: unknown;
+    sample_rate?: unknown;
+    phonemizer?: unknown;
+    languages?: { en?: { model_files?: { int8?: unknown }; voices?: unknown } };
+    voices?: { en?: unknown };
+  } | null;
+  if (config?.type !== "KITTEN2_TINY") throw new Error("Kitten config.json is not a Kitten TTS 2 nano, pico or mini model.");
+  if (config.sample_rate !== 24_000) throw new Error("Kitten config.json has an unexpected sample rate.");
+  if (config.phonemizer !== model.phonemizer) throw new Error(`Kitten config.json uses phonemizer ${String(config.phonemizer)}; expected ${model.phonemizer}.`);
+  const english = config.languages?.en;
+  if (english?.model_files?.int8 !== model.modelFile || english.voices !== model.voicesFile) {
+    throw new Error("Kitten config.json names different English files.");
   }
-  const config = value as { voice_aliases?: unknown; speed_priors?: unknown } | null;
-  const aliases = config?.voice_aliases;
-  if (!aliases || typeof aliases !== "object") throw new Error("Kitten config.json has no voice_aliases.");
-  for (const voice of KITTEN_VOICES) {
-    if ((aliases as Record<string, unknown>)[voice.id] !== voice.styleKey) {
-      throw new Error(`Kitten config.json maps ${voice.id} to an unexpected voice.`);
+  const voices = config.voices?.en;
+  const keys = Array.isArray(voices) ? voices.map((voice) => (voice as { key?: unknown } | null)?.key) : null;
+  if (!keys || keys.length !== model.voices.length || model.voices.some((voice, index) => keys[index] !== voice.key)) {
+    throw new Error("Kitten config.json lists different English voices.");
+  }
+}
+
+/** Parse vocab.json: single phoneme symbols to embedding ids (0 is the pad and is never listed). */
+export function parseKittenVocabulary(buffer: ArrayBuffer): ReadonlyMap<string, number> {
+  const vocab = parseJson(buffer, "vocab.json");
+  if (!vocab || typeof vocab !== "object" || Array.isArray(vocab)) throw new Error("Kitten vocab.json is not an object.");
+  const entries = Object.entries(vocab);
+  if (entries.length === 0) throw new Error("Kitten vocab.json is empty.");
+  for (const [symbol, id] of entries) {
+    if (Array.from(symbol).length !== 1 || !Number.isSafeInteger(id) || (id as number) < 1) {
+      throw new Error(`Kitten vocab.json has an invalid entry for ${JSON.stringify(symbol)}.`);
     }
   }
-  const speedPriors: Record<string, number> = {};
-  const priors = config?.speed_priors;
-  if (priors !== undefined) {
-    if (!priors || typeof priors !== "object") throw new Error("Kitten config.json has invalid speed_priors.");
-    for (const [styleKey, prior] of Object.entries(priors)) {
-      if (typeof prior !== "number" || !Number.isFinite(prior) || prior <= 0) {
-        throw new Error(`Kitten config.json has an invalid speed prior for ${styleKey}.`);
-      }
-      speedPriors[styleKey] = prior;
-    }
-  }
-  return { speedPriors };
+  return new Map(entries as Array<[string, number]>);
 }

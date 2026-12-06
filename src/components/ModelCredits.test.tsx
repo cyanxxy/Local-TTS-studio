@@ -4,11 +4,14 @@ import { PIPER_VOICES } from "../lib/piperVoices";
 import { ModelCredits } from "./ModelCredits";
 
 describe("ModelCredits", () => {
-  it("credits Kitten TTS, Paradee and Piper with their licences and sources", () => {
+  it("credits Kitten TTS 2, Paradee and Piper with their licences and sources", () => {
     render(<ModelCredits idPrefix="credits" />);
 
-    const kitten = screen.getByRole("region", { name: "Kitten TTS" });
-    expect(within(kitten).getByRole("link", { name: /Kitten TTS Nano 0\.8/ })).toHaveAttribute("href", expect.stringMatching(/^https:\/\/huggingface\.co\/KittenML\//));
+    const kitten = screen.getByRole("region", { name: "Kitten TTS 2" });
+    for (const size of ["Pico", "Nano", "Mini"]) {
+      expect(within(kitten).getByRole("link", { name: new RegExp(`Kitten TTS 2 ${size}`) }))
+        .toHaveAttribute("href", `https://huggingface.co/KittenML/kitten-tts-2-${size.toLowerCase()}`);
+    }
     expect(kitten).toHaveTextContent("by KittenML");
     expect(kitten).toHaveTextContent("Apache-2.0");
     expect(kitten).toHaveTextContent("eSpeak NG");

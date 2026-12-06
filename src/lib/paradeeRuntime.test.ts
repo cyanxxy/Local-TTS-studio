@@ -2,7 +2,7 @@
 
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import { loadEspeakPhonemizer, type EspeakPhonemize } from "./espeakPhonemizer";
 import {

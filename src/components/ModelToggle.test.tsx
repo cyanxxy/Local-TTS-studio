@@ -422,8 +422,8 @@ describe("ModelToggle", () => {
       "model-option-piper",
       "model-option-chatterbox",
     ]);
-    expect(within(menu).getByTestId("model-option-kitten")).toHaveTextContent("Kitten TTS");
-    expect(within(menu).getByTestId("model-option-kitten")).toHaveTextContent("15M · Ready");
+    expect(within(menu).getByTestId("model-option-kitten")).toHaveTextContent("Kitten TTS 2");
+    expect(within(menu).getByTestId("model-option-kitten")).toHaveTextContent("7–82M · Ready");
     expect(within(menu).getByTestId("model-option-paradee")).toHaveTextContent("8M · Needs attention");
     expect(within(menu).getByTestId("model-option-piper")).toHaveTextContent("VITS · 50% loaded");
 

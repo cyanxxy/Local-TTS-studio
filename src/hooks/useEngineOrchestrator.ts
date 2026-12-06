@@ -220,11 +220,11 @@ export function useEngineOrchestrator({
     piper: piperSettings,
     chatterbox: chatterboxSettings,
   } = engineSettings;
-  // Warms the Supertonic 2 worker, and downloads the Piper voice, the user
-  // will speak first.
+  // Warms the Supertonic 2 worker, and downloads the Piper voice and the
+  // Kitten TTS 2 size (the voice id names it), the user will speak first.
   const preferredBrowserVoices = useMemo(
-    () => ({ supertonic: supertonicSettings.voice, piper: piperSettings.voice }),
-    [piperSettings.voice, supertonicSettings.voice],
+    () => ({ supertonic: supertonicSettings.voice, kitten: kittenSettings.voice, piper: piperSettings.voice }),
+    [kittenSettings.voice, piperSettings.voice, supertonicSettings.voice],
   );
   const savedBrowserVoices = useMemo(
     () => ({

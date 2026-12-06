@@ -77,7 +77,7 @@ The agent can run the installer and its check mode. Some steps stay with you: in
 | Model | Runs on | Highlights |
 |---|---|---|
 | **Kokoro-82M** | Web · Desktop | Default engine, 28 voices |
-| **Kitten TTS Nano 0.8** | Web · Desktop | 60 MB, eight English voices |
+| **Kitten TTS 2** | Web · Desktop | Pico, Nano and Mini (10–88 MB), 25 English voices, WebGPU or WASM |
 | **Paradee-8M** | Web · Desktop | 9 MB, starts almost instantly |
 | **Piper** | Web · Desktop | Eight permissively licensed English voices |
 | **Supertonic 2 / 3** | Web (v2) · Desktop (v3) | v3: 31 languages and expression tags; v2: 5 languages |

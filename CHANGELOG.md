@@ -4,6 +4,52 @@ All notable changes to Open TTS are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Kitten TTS 2 replaces Kitten TTS Nano 0.8. It comes in three sizes from
+  KittenML's Apache-2.0 repositories: Pico (7.2M parameters, 10 MB), Nano
+  (17M, 23 MB, the default) and Mini (82M, 88 MB). Each size's int8 English
+  graph, voice pack, config and vocab are pinned by revision and SHA-256. The
+  voice menu lists the 25 English voices in a section per size, each with its
+  upstream description ("Somber historian", "Energetic sports announcer"). A
+  size downloads the first time one of its voices is used, and only one size
+  is kept in memory. Text goes through eSpeak NG and is rewritten into the
+  misaki phonemes the models were trained on, using the same table as Paradee
+  (now shared in `src/lib/misakiPhonemes.ts`). Money, times, decimals and
+  ranges are spelled out the kokoro-js way, and a four-digit number is said as
+  a year only with a year cue ("in 1984", "March 1999", "the 1980s"), so
+  "1250 people" stays a quantity. Exact per-word timings are
+  kept. A saved Kitten 0.8 voice falls back to Nano · Eleanor, and the 0.8
+  files are pruned from the cache. The other languages Kitten TTS 2 supports
+  are not offered yet, because the app ships an English-only eSpeak build.
+- Audio8's Hugging Face organisation was renamed to Edge0. The model and voice
+  pins now name `Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4` at the same
+  revisions, so existing downloads stay valid.
+
+### Fixed
+
+- The second Audio8 generation in a session crashed the whole desktop app
+  (SIGTRAP in ONNX Runtime's `BFCArena::Extend`). Audio8 runs in a worker
+  thread of Electron's main process, where malloc is Chromium's PartitionAlloc,
+  and PartitionAlloc ends the process instead of failing an allocation it
+  refuses. ONNX Runtime's CPU memory arena grew by ever larger contiguous
+  regions (256 MiB, 512 MiB, then 1 GiB by the second generation), and is now
+  off for every native model. Four generations in a row now complete in the
+  app; in plain Node the speed and output were unchanged and memory drops back
+  between generations (the speed inside Electron was not compared).
+- Kitten never ran on the GPU: the shared StyleTTS runtime imported the default
+  `onnxruntime-web` entry, which needs the JSEP WASM build, while the app serves
+  the asyncify build, so every WebGPU session failed and Kitten fell back to
+  the CPU ("CPU mode"). The Kitten, Paradee and Piper runtimes now import
+  `onnxruntime-web/webgpu`, as Supertonic 3 already did. On Apple silicon,
+  Kitten TTS 2 Nano generates about 3× faster and Mini about 36% faster, and
+  generation no longer blocks the UI thread.
+- Kitten TTS 2's decoder accumulates its pitch phase in float64, which
+  onnxruntime-web has no kernel for. The worker rewrites that one Cast to
+  float32 in memory after the download is verified
+  (`src/lib/onnxFloat64.ts`); the measured difference is smaller than the
+  model's own run-to-run sampling noise.
+
 ## [1.11.0] - 2026-12-04
 
 ### Added

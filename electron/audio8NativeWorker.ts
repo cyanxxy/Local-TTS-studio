@@ -731,6 +731,8 @@ export class Audio8Runtime {
 export async function createAudio8Runtime(
   assets: Audio8AssetCache,
   { signal, report }: SharedTaskContext<number>,
+  // Tests replace the Transformers.js tokenizer, whose dynamic import cannot run under vitest.
+  loadTokenizer: (tokenizerJson: unknown) => Promise<Audio8Tokenizer> = createTokenizer,
 ): Promise<Audio8Runtime> {
   const throwIfCancelled = () => {
     if (signal.aborted) throw loadCancelledError();
@@ -748,7 +750,7 @@ export async function createAudio8Runtime(
   const tokenizerJson: unknown = JSON.parse(
     (await assets.readFile(modelAsset(TOKENIZER_FILE))).toString("utf8"),
   );
-  const tokenizer = await createTokenizer(tokenizerJson);
+  const tokenizer = await loadTokenizer(tokenizerJson);
   const options = createCpuSessionOptions(selectAudio8InferenceThreads());
 
   // Each session maps hundreds of MiB of weights. A load that fails or is

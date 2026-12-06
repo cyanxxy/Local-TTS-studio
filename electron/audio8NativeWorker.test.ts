@@ -3,7 +3,9 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import * as ort from "onnxruntime-node";
+import type { Audio8AssetCache } from "./audio8AssetCache";
 import {
+  createAudio8Runtime,
   createSeededRandom,
   decodeFloat16,
   normaliseSpeechText,
@@ -548,5 +550,42 @@ describe("Audio8 takes", () => {
 
   it("samples the nucleus at the requested temperature", async () => {
     expect(await take({ seed: 7, temperature: 1 })).not.toEqual(await take({ seed: 7 }));
+  });
+});
+
+describe("createAudio8Runtime", () => {
+  it("opens all three sessions with ORT's CPU memory arena off, which crashed Electron's allocator", async () => {
+    const manifest = {
+      sample_rate: 44100, slow_logits_size: 4097, codebook_size: 4096, max_seq_len: 2048, num_layers: 24,
+      num_fast_layers: 4, num_codebooks: 10, n_local_heads: 2, fast_n_local_heads: 2, head_dim: 64,
+      fast_head_dim: 64, fast_dim: 896, semantic_begin_id: 151678, im_end_id: 151645,
+    };
+    const files: Record<string, unknown> = { "runtime_manifest.json": manifest, "tokenizer/tokenizer.json": {} };
+    const assets = {
+      ensure: vi.fn(async () => undefined),
+      readFile: vi.fn(async (asset: { file: string }) => Buffer.from(JSON.stringify(files[asset.file]))),
+      filePath: (asset: { file: string }) => `/model/${asset.file}`,
+    } as unknown as Audio8AssetCache;
+    const created: Array<{ path: string; options: ort.InferenceSession.SessionOptions }> = [];
+    const create = vi.spyOn(ort.InferenceSession, "create").mockImplementation((async (path: string, options: ort.InferenceSession.SessionOptions) => {
+      created.push({ path, options });
+      return { release: vi.fn(async () => undefined), outputNames: [] } as unknown as ort.InferenceSession;
+    }) as never);
+    try {
+      await createAudio8Runtime(
+        assets,
+        { signal: new AbortController().signal, report: () => undefined },
+        async () => ({}) as never,
+      );
+    } finally {
+      create.mockRestore();
+    }
+
+    expect(created.map(({ path }) => path)).toEqual([
+      "/model/slow_ar_int4.onnx",
+      "/model/fast_ar_int4.onnx",
+      "/model/codec_decoder_fp16.onnx",
+    ]);
+    for (const { options } of created) expect(options).toMatchObject({ executionProviders: ["cpu"], enableCpuMemArena: false });
   });
 });

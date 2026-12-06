@@ -106,6 +106,75 @@ export function spellOutCurrency(text: string): string {
     .replace(/[$£]\d+(?:\.\d+)?(?: hundred| thousand| (?:[bm]|tr)illion)*\b|[$£]\d+\.\d\d?\b/gi, spellOutMoney);
 }
 
+function splitNumber(value: string): string {
+  if (value.includes(".")) return value;
+  if (value.includes(":")) {
+    const [hours, minutes] = value.split(":").map(Number);
+    if (minutes === 0) return `${hours} o'clock`;
+    return minutes < 10 ? `${hours} oh ${minutes}` : `${hours} ${minutes}`;
+  }
+  const year = parseInt(value.slice(0, 4), 10);
+  if (year < 1100 || year % 1000 < 10) return value;
+  const left = value.slice(0, 2);
+  const right = parseInt(value.slice(2, 4), 10);
+  const suffix = value.endsWith("s") ? "s" : "";
+  if (year % 1000 >= 100 && year % 1000 <= 999) {
+    if (right === 0) return `${left} hundred${suffix}`;
+    if (right < 10) return `${left} oh ${right}${suffix}`;
+  }
+  return `${left} ${right}${suffix}`;
+}
+
+function pointNumber(value: string): string {
+  const [whole, fraction] = value.split(".");
+  return `${whole} point ${fraction.split("").join(" ")}`;
+}
+
+const MONTH_NAMES = "January|February|March|April|May|June|July|August|September|October|November|December"
+  + "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec";
+/** Words right before a four-digit number that make it a year rather than a quantity. */
+const YEAR_CUE_BEFORE = new RegExp(
+  `(?:\\b(?:in|since|from|until|till|before|after|during|circa|year|early|late|mid|${MONTH_NAMES})\\.?(?:\\s+\\d{1,2}(?:st|nd|rd|th)?)?)\\s+$`,
+  "i",
+);
+const YEAR_CUE_AFTER = /^\s*(?:AD|BC|BCE|CE)\b/;
+
+export interface NumberRuleOptions {
+  /**
+   * "all" (kokoro-js): every four-digit number is said as a year ("1250" ->
+   * "12 50"). "contextual": only a decade ("1980s") or a number after a year
+   * cue ("in 1984", "March 1999") or before an era ("1066 AD"); other
+   * four-digit numbers are quantities, left for eSpeak to read.
+   */
+  years?: "all" | "contextual";
+}
+
+/**
+ * kokoro-js 1.2.1's number rules (Apache-2.0), in its order: years and clock
+ * times split the way they are said ("1984" -> "19 84", "10:05" -> "10 oh 5"),
+ * money spelled out, decimals read digit by digit after "point", and digit
+ * ranges read with "to". Every rule stays inside a run of words, so a caller
+ * may apply it to each run separately (phonemizeKeepingPunctuation's
+ * prepareRun) without moving source offsets.
+ */
+export function spellOutNumbers(text: string, { years = "all" }: NumberRuleOptions = {}): string {
+  const withYearsAndTimes = text.replace(
+    /\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g,
+    (match: string, offset: number) => {
+      const isYearCandidate = /^\d{4}s?$/.test(match);
+      if (isYearCandidate && years === "contextual" && !match.endsWith("s")
+        && !YEAR_CUE_BEFORE.test(text.slice(0, offset))
+        && !YEAR_CUE_AFTER.test(text.slice(offset + match.length))) {
+        return match;
+      }
+      return splitNumber(match);
+    },
+  );
+  return spellOutCurrency(withYearsAndTimes)
+    .replace(/\d*\.\d+/g, pointNumber)
+    .replace(/(?<=\d)-(?=\d)/g, " to ");
+}
+
 export interface PhonemizeOptions {
   /** eSpeak voice; American English by default. */
   language?: string;

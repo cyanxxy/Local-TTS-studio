@@ -13,8 +13,12 @@ import { renderChatterboxText } from "./chatterboxTags";
 export const KITTEN_CACHE_NAME = "transformers-cache-kitten-v1";
 export const PARADEE_CACHE_NAME = "transformers-cache-paradee-v1";
 
-/** Upstream chunk_text's limit, which also keeps the style row inside the 400-row tables. */
-export const KITTEN_MAX_CHUNK_CHARACTERS = 400;
+/**
+ * Kitten TTS 2 upstream cuts text at 350 phonemes (MAX_PHON, the p90 of its
+ * training lists); English misaki phonemes run about one per character, so
+ * 300 characters stays inside what the models were trained on.
+ */
+export const KITTEN_MAX_CHUNK_CHARACTERS = 300;
 /** The longest sentence-sized chunk Piper reads well; longer ones are split by the chunker. */
 export const PIPER_MAX_CHUNK_CHARACTERS = 250;
 

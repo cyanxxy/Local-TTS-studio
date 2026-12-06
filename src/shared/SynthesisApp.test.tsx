@@ -1597,7 +1597,7 @@ describe("SynthesisApp", () => {
     render(<WebApp />);
 
     const footer = screen.getByRole("contentinfo");
-    for (const label of ["Kokoro", "Supertonic", "Kitten TTS", "Paradee", "Piper"]) {
+    for (const label of ["Kokoro", "Supertonic", "Kitten TTS 2", "Paradee", "Piper"]) {
       expect(within(footer).getByText(label)).toBeInTheDocument();
     }
   });

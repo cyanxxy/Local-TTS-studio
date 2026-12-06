@@ -114,14 +114,32 @@ describe.each(IDS)("%s engine descriptor", (id) => {
 });
 
 describe("Kitten TTS", () => {
-  it("offers the eight voices the worker reports, each with its gender", () => {
-    expect(kittenEngine.voices().map((voice) => voice.id)).toEqual(["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]);
-    expect(kittenEngine.voices().map((voice) => voice.id)).toEqual(KITTEN_VOICES.map((voice) => voice.id));
-    expect(kittenEngine.voices()[0]).toMatchObject({ detail: "English · Female" });
-    expect(kittenEngine.voices()[1]).toMatchObject({ detail: "English · Male" });
-    expect(kittenEngine.parseSettings({ voice: "Leo" })).toEqual({ voice: "Leo" });
-    expect(kittenEngine.voiceLabel({ voice: "Luna" })).toBe("Luna");
-    expect(kittenEngine.detail({ voice: "Luna" })).toBe("15M · Luna");
+  it("offers every size's English voices the worker reports, grouped by size, each with its description and gender", () => {
+    const voices = kittenEngine.voices();
+    expect(voices.map((voice) => voice.id)).toEqual(KITTEN_VOICES.map((voice) => voice.id));
+    expect(voices).toHaveLength(25);
+    expect([...new Set(voices.map((voice) => voice.group))]).toEqual([
+      "Pico · 7.2M · 10 MB",
+      "Nano · 17M · 23 MB",
+      "Mini · 82M · 88 MB",
+    ]);
+    expect(voices.find((voice) => voice.id === "nano:eleanor")).toMatchObject({ label: "Eleanor", detail: "English · Somber historian · Female" });
+    expect(voices.find((voice) => voice.id === "pico:frank")).toMatchObject({ label: "Frank", detail: "English · Grizzled war veteran, gravelly · Male" });
+    expect(kittenEngine.parseSettings({ voice: "mini:diana" })).toEqual({ voice: "mini:diana" });
+    // Kitten 0.8's voices are gone; a saved one falls back to the default.
+    expect(kittenEngine.parseSettings({ voice: "Leo" })).toEqual({ voice: "nano:eleanor" });
+    expect(kittenEngine.voiceLabel({ voice: "mini:max" })).toBe("Max · Mini");
+    expect(kittenEngine.detail({ voice: "pico:otis" })).toBe("7.2M · Otis · Pico");
+  });
+
+  it("gives each size its own Reader cache signature", () => {
+    const parts = (voice: string) => kittenEngine.signatureParts({
+      settings: { voice },
+      tuning: TUNING,
+      quality: 5,
+    } as never)?.voice;
+    expect(parts("nano:eleanor")).toBe("nano:eleanor");
+    expect(parts("mini:eleanor")).not.toBe(parts("nano:eleanor"));
   });
 
   it("previews with the worker's chunker for the backend it resolved", () => {
@@ -137,7 +155,8 @@ describe("Kitten TTS", () => {
   });
 
   it("reports the size of its pinned download", () => {
-    expect(KITTEN_DOWNLOAD_BYTES).toBe(60_046_685);
+    // Nano's English int8 graph, voices, config and vocab: the default voice's size.
+    expect(KITTEN_DOWNLOAD_BYTES).toBe(22_612_062);
   });
 
   it("is not wasm-only: it uses WebGPU when it can", () => {

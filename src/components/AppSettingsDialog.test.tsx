@@ -22,7 +22,7 @@ describe("AppSettingsDialog", () => {
 
     expect(screen.getByRole("heading", { name: "Credits" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Piper" })).toHaveTextContent("CC-BY-4.0");
-    expect(screen.getByRole("region", { name: "Kitten TTS" })).toHaveTextContent("Apache-2.0");
+    expect(screen.getByRole("region", { name: "Kitten TTS 2" })).toHaveTextContent("Apache-2.0");
   });
 
   it("edits appearance and optional model preferences", () => {

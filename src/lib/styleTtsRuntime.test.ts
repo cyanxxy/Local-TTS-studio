@@ -1,4 +1,4 @@
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChunkTooLongError,

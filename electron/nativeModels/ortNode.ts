@@ -50,12 +50,29 @@ export function prepareOrtNodeWorker(label: string): void {
   ort.env.logLevel = "error";
 }
 
-/** CPU session options shared by every native model; only the thread count varies. */
+/**
+ * CPU session options shared by every native model; only the thread count varies.
+ *
+ * The CPU memory arena is off. Native models run in a worker thread of
+ * Electron's main process, where malloc is Chromium's PartitionAlloc, and
+ * PartitionAlloc does not return NULL for a request it refuses (any single
+ * allocation of 2 GiB or more, by design, or one its address-space pools cannot
+ * place): it terminates the whole app with SIGTRAP
+ * (https://github.com/electron/electron/issues/55089). ORT's arena grows in
+ * ever larger contiguous regions that it keeps for the life of the process
+ * (Audio8 measured 256 MiB, 512 MiB, then 1 GiB by its second generation), and
+ * with it on, Audio8's second generation crashed Electron every time inside
+ * BFCArena::Extend. Without the arena each run's buffers are freed after the
+ * run: Audio8 then ran four generations in a row in Electron, with the same
+ * audio and the same speed (measured in Node), and its memory falls back
+ * between runs instead of staying at the arena's high-water mark.
+ */
 export function createCpuSessionOptions(intraOpNumThreads: number): ort.InferenceSession.SessionOptions {
   return {
     executionProviders: ["cpu"],
     graphOptimizationLevel: "all",
     intraOpNumThreads,
     interOpNumThreads: 2,
+    enableCpuMemArena: false,
   };
 }

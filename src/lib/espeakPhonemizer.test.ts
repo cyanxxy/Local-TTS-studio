@@ -3,7 +3,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spellOutCurrency } from "./espeakPhonemizer";
+import { spellOutCurrency, spellOutNumbers } from "./espeakPhonemizer";
 
 const PHONEMIZER_BUILD_URL = pathToFileURL(resolve("node_modules/phonemizer/dist/phonemizer.js")).href;
 
@@ -108,5 +108,26 @@ describe("spellOutCurrency", () => {
     ["4.50 and 1,000 stay numbers", "4.50 and 1000 stay numbers"],
   ])("spells %s as kokoro-js does", (text, expected) => {
     expect(spellOutCurrency(text)).toBe(expected);
+  });
+});
+
+describe("spellOutNumbers", () => {
+  it.each([
+    ["In 1984 it cost $4.50", "In 19 84 it cost 4 dollars and 50 cents"],
+    ["1250 people came", "12 50 people came"],
+    ["at 10:05, pages 3-7, pi 3.14", "at 10 oh 5, pages 3 to 7, pi 3 point 1 4"],
+  ])("applies kokoro-js's rules to every four-digit number by default: %s", (text, expected) => {
+    expect(spellOutNumbers(text)).toBe(expected);
+  });
+
+  it.each([
+    ["There were 1250 people", "There were 1250 people"],
+    ["It took 1500 metres", "It took 1500 metres"],
+    ["Born in 1984 and back since 2003", "Born in 19 84 and back since 2003"],
+    ["March 14 1999 and May 2001", "March 14 19 99 and May 2001"],
+    ["the 1980s and 1215 AD", "the 19 80s and 12 15 AD"],
+    ["In 1900 we met", "In 19 hundred we met"],
+  ])("splits only years with a cue in contextual mode: %s", (text, expected) => {
+    expect(spellOutNumbers(text, { years: "contextual" })).toBe(expected);
   });
 });
