@@ -69,6 +69,35 @@ describe("generateRateLimiter", () => {
     expect(wait).toHaveBeenCalledWith(495);
   });
 
+  it("keeps the bridge for a pending next section instead of letting a newcomer wait for it", async () => {
+    let clock = 1_000;
+    const wait = vi.fn(async (ms: number) => {
+      clock += ms;
+    });
+    const limiter = createGenerateRateLimiter<"qwen3">({
+      rateWindowMs: 500,
+      now: () => clock,
+      wait,
+    });
+
+    await limiter.run("qwen3", async () => "section 1", { jobId: "export", sectionIndex: 0, sectionCount: 2 });
+    clock += 100;
+    await expect(limiter.run("qwen3", async () => "look-ahead", {
+      jobId: "look-ahead-job",
+      sectionIndex: 0,
+      sectionCount: 1,
+    })).rejects.toThrow("Too many generation requests");
+    expect(wait).not.toHaveBeenCalled();
+
+    // The section arrives after the newcomer would have finished waiting.
+    clock += 500;
+    await expect(limiter.run("qwen3", async () => "section 2", {
+      jobId: "export",
+      sectionIndex: 1,
+      sectionCount: 2,
+    })).resolves.toBe("section 2");
+  });
+
   it("waits out the cooldown with a real timer by default", async () => {
     vi.useFakeTimers({ now: 1_000 });
     try {

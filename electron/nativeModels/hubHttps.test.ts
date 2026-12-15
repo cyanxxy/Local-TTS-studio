@@ -99,6 +99,17 @@ describe("requestUrl", () => {
     await expect(pending).resolves.toBe(response);
   });
 
+  it("requests only the missing suffix across redirects", async () => {
+    const pending = requestUrl("https://huggingface.co/model", undefined, 321);
+    const first = await nextRequest(0);
+    expect(first.options.headers?.Range).toBe("bytes=321-");
+    first.respond(fakeResponse(302, { location: "https://cdn-lfs.hf.co/weights" }));
+    const second = await nextRequest(1);
+    expect(second.options.headers?.Range).toBe("bytes=321-");
+    second.respond(fakeResponse(206));
+    await pending;
+  });
+
   it("follows a redirect to another Hugging Face host", async () => {
     const pending = requestUrl("https://huggingface.co/repo/resolve/abc/model.onnx");
     const redirect = fakeResponse(302, { location: "https://cdn-lfs.hf.co/blob?sig=1" });

@@ -55,6 +55,14 @@ describe("useAppShortcuts", () => {
     expect(props.onNavigate).toHaveBeenNthCalledWith(2, "reader");
   });
 
+  it("leaves numpad navigation keys alone when NumLock is off", () => {
+    const { props } = setup();
+
+    expect(press({ key: "End", code: "Numpad1", ctrlKey: true }).defaultPrevented).toBe(false);
+    press({ key: "ArrowDown", code: "Numpad2", ctrlKey: true });
+    expect(props.onNavigate).not.toHaveBeenCalled();
+  });
+
   it("leaves shifted digit combinations alone", () => {
     const { props } = setup();
 

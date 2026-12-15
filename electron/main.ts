@@ -12,6 +12,7 @@ import { registerAppearanceIpc } from "./ipc/registerAppearanceIpc";
 import { registerAudio8Ipc } from "./ipc/registerAudio8Ipc";
 import { registerDocumentIpc } from "./ipc/registerDocumentIpc";
 import { registerLocalTtsIpc } from "./ipc/registerLocalTtsIpc";
+import { registerStorageIpc } from "./ipc/registerStorageIpc";
 import { READER_LIBRARY_QUIT_BUDGET_MS, registerReaderLibraryIpc } from "./ipc/registerReaderLibraryIpc";
 import { createTrustedIpc } from "./ipc/trusted";
 import { RUST_CANCEL_KILL_AFTER_MS } from "./localTts/localTtsRuntime";
@@ -142,6 +143,7 @@ function start(): void {
     }));
     shutdown.register(registerAudio8Ipc(ipc, { userDataPath }));
     registerAppearanceIpc(ipc);
+    registerStorageIpc(ipc, { userDataPath });
     // Last, so the flush also covers what the participants above log as they stop.
     shutdown.register({
       name: "diagnostics",

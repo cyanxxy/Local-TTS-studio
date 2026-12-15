@@ -12,6 +12,8 @@ export const QWEN3_UNIT_MAX_CHARS = 200;
 // rust/bridge-core/src/qwen3/text.rs. CJK text speaks about twice as long
 // per character, so CJK-heavy units are cut at about half the characters.
 export const QWEN3_CJK_CHARACTER_WEIGHT = 2;
+// Match DIGIT_CHAR_WEIGHT in the bridge so number-heavy passages stay in sync.
+export const QWEN3_DIGIT_CHARACTER_WEIGHT = 8;
 /** A run of pause marks is capped like a single break tag. */
 const MAX_MARKED_PAUSE_SEC = 10;
 
@@ -105,7 +107,8 @@ function splitTextUnits(text: string, rangeStart: number, rangeEnd: number): Tex
       const codePoint = text.codePointAt(end)!;
       const character = String.fromCodePoint(codePoint);
       end += character.length;
-      weight += isQwen3CjkCharacter(character) ? QWEN3_CJK_CHARACTER_WEIGHT : 1;
+      weight += isAsciiDigit(character) ? QWEN3_DIGIT_CHARACTER_WEIGHT
+        : isQwen3CjkCharacter(character) ? QWEN3_CJK_CHARACTER_WEIGHT : 1;
       if (isBoundary(character, previous, end < rangeEnd ? text[end] : undefined)) {
         preferredEnd = end;
       }
@@ -116,6 +119,10 @@ function splitTextUnits(text: string, rangeStart: number, rangeEnd: number): Tex
       }
       if (weight >= QWEN3_UNIT_MAX_CHARS) {
         hardEnd = end;
+        // Keep a trailing stop with the number, as in the bridge.
+        if (isAsciiDigit(character) && end < rangeEnd && isBoundary(text[end], character, text[end + 1])) {
+          preferredEnd = end + 1;
+        }
         break;
       }
       previous = character;
@@ -149,7 +156,6 @@ export function buildQwen3TextUnits(text: string): TextChunk[] {
 const QWEN3_HEADING_MAX_CHARS = 60;
 const LINE_ENDS_SENTENCE = /[.!?…。！？;；:：]["'”’)\]]*$/u;
 const LINE_ENDS_MID_CLAUSE = /[,，、\-–—]$/u;
-const LINE_ENDS_WORD = /[\p{L}\p{N}]$/u;
 const LINE_STARTS_LOWERCASE = /^\p{Ll}/u;
 
 /**
@@ -160,10 +166,11 @@ const LINE_STARTS_LOWERCASE = /^\p{Ll}/u;
  * leave the model without a clear place to stop, and it can then run to the
  * generation limit without ever producing end-of-speech.
  *
- * A wrapped line's break becomes a space and a heading-like line gets a full
- * stop. Each rewrite replaces one "\n" with one character, so the result has
- * the same length and every source offset (highlighting, progress, caches)
- * still points at the original text.
+ * A wrapped line's break becomes a space, which keeps the length, so every
+ * source offset (highlighting, progress, caches) still points at the
+ * original text. A heading-like line keeps its break, which is a unit
+ * boundary, and the bridge (`unit_speech_text` in
+ * rust/bridge-core/src/qwen3/streaming.rs) speaks it with a full stop.
  */
 export function prepareQwen3SpeechText(text: string): string {
   if (!text.includes("\n")) return text;
@@ -191,7 +198,11 @@ function qwen3LineJoin(line: string, nextLine: string): string {
   )) {
     return " ";
   }
-  return LINE_ENDS_WORD.test(body) ? "." : "\n";
+  // A heading or paragraph end keeps its break, and the bridge's
+  // unit_speech_text ends it with ". ". A stop written here could not be
+  // followed by a space ("Lesson.The"), and between two numbered lines it
+  // would make a decimal ("Chapter 1.2").
+  return "\n";
 }
 
 /**

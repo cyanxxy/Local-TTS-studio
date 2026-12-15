@@ -277,6 +277,10 @@ export function Qwen3RuntimeProvider({ children }: { children: ReactNode }) {
     setSetupRefreshing(false);
     modelPathOperationVersionRef.current += 1;
     downloadVersionRef.current += 1;
+    // The switch drops the running download's result, so it no longer counts
+    // as one to join; installing that repo again starts a renderer download,
+    // which the main process joins to the transfer still in flight.
+    downloadingRepoRef.current = null;
     setDownloadBusy(false);
     setProfile(next);
     setReferenceAudioName("");

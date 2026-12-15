@@ -10,7 +10,9 @@ type ReaderLibraryOperation =
   | "getActiveDocumentId"
   | "setActiveDocumentId"
   | "getAudioSignature"
-  | "deleteAudio";
+  | "deleteAudio"
+  | "getAudioUsage"
+  | "clearAudio";
 
 interface WorkerRequest {
   type: "request";
@@ -135,6 +137,14 @@ function invalidatePendingSaves(documentIdValue: unknown, sectionIdValue?: unkno
   }
 }
 
+/** `invalidatePendingSaves` for a clear that takes every book's audio. */
+function invalidateAllPendingSaves(): void {
+  for (const pending of pendingAudioSaves.values()) {
+    pending.invalidated = true;
+    pending.chunks.length = 0;
+  }
+}
+
 function handleRequest(request: WorkerRequest): unknown {
   switch (request.operation) {
     case "listDocuments":
@@ -157,6 +167,11 @@ function handleRequest(request: WorkerRequest): unknown {
     case "deleteAudio":
       invalidatePendingSaves(request.args[0], request.args[1]);
       return database.deleteAudio(request.args[0], request.args[1]);
+    case "getAudioUsage":
+      return database.getAudioUsage();
+    case "clearAudio":
+      invalidateAllPendingSaves();
+      return database.clearAudio();
   }
 }
 

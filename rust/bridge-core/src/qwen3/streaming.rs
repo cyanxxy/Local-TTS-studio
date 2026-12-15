@@ -4,12 +4,10 @@
 //! and inter-unit gaps. Engines are traits, so nothing here links a tensor
 //! backend and `npm run test:rust:policy` exercises it with fake engines.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 
-use super::config::{
-    GenerationControls, MAX_TEXT_UNIT_GENERATION_TOKENS, normalize_language, normalize_speaker,
-};
-use super::text::split_text_units;
+use super::config::{GenerationControls, normalize_language, normalize_speaker};
+use super::text::{is_cjk, split_text_units};
 
 // Smaller inference units bound each request's live MLX KV-cache/Metal working
 // set. A 400-character unit can peak above 20 GB on the 0.6B model even when
@@ -254,7 +252,6 @@ pub fn generate_custom_voice_units(
     generate_units(
         "CustomVoice",
         request.text,
-        &language,
         request.controls,
         sink,
         cleanup,
@@ -282,7 +279,6 @@ pub fn generate_voice_design_units(
     generate_units(
         "VoiceDesign",
         request.text,
-        &language,
         request.controls,
         sink,
         cleanup,
@@ -311,7 +307,6 @@ pub fn generate_voice_clone_units(
     generate_units(
         "voice-clone",
         text,
-        &language,
         controls,
         sink,
         cleanup,
@@ -328,8 +323,33 @@ pub fn generate_voice_clone_units(
 /// spaces. Those can keep the model from producing end-of-speech until it
 /// reaches the generation limit. The unit list, and so every streamed
 /// `textUnitIndex`, is unchanged.
+///
+/// A line that ends in a letter or digit and is followed by a line break
+/// gets a full stop. The renderer (`prepareQwen3SpeechText`) has already
+/// joined hard-wrapped prose with spaces, so such a break ends a title,
+/// byline or heading; without the stop a stack of them runs together. The
+/// stop is added here rather than in the renderer's text, which has to keep
+/// its length, so it can be followed by a space ("Lesson. The", not
+/// "Lesson.The") and never joins two numbers into a decimal ("1. 2").
 fn unit_speech_text(unit: &str) -> String {
-    unit.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut words: Vec<String> = Vec::new();
+    let mut lines = unit.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let start = words.len();
+        words.extend(line.split_whitespace().map(str::to_owned));
+        let line_break_follows = lines.peek().is_some();
+        if line_break_follows
+            && words.len() > start
+            && line
+                .trim_end()
+                .chars()
+                .last()
+                .is_some_and(|last| last.is_alphanumeric() && !is_cjk(last))
+        {
+            words.last_mut().expect("line has words").push('.');
+        }
+    }
+    words.join(" ")
 }
 
 /// Streams every mode the same way: split into bounded units, budget each
@@ -338,7 +358,6 @@ fn unit_speech_text(unit: &str) -> String {
 fn generate_units(
     mode_label: &str,
     text: &str,
-    language: &str,
     controls: GenerationControls,
     sink: &mut dyn AudioSink,
     cleanup: &mut dyn FnMut(),
@@ -364,10 +383,11 @@ fn generate_units(
             ),
         )?;
         streaming.begin_unit(index);
-        let unit_controls =
-            controls.effective_for_text(unit, language, MAX_TEXT_UNIT_GENERATION_TOKENS);
+        // The splitter bounds spoken length. Preserve the requested limit even
+        // for short strings: digits, abbreviations and slow instructions can
+        // take far more frames than the number of characters suggests.
         let streamed = run_with_inference_cache_cleanup(cleanup, || {
-            generate_unit(unit, unit_controls, &mut |samples, rate| {
+            generate_unit(unit, controls, &mut |samples, rate| {
                 streaming.push(samples, rate)
             })
         });
@@ -378,12 +398,24 @@ fn generate_units(
         if let Some(error) = streaming.take_error() {
             return Err(error);
         }
-        streamed.with_context(|| {
-            format!(
-                "Qwen3 {mode_label} inference failed in section {} of {total}.",
-                index + 1
-            )
-        })?;
+        if let Err(error) = streamed {
+            // Only the outer context reaches the UI. Keep native details in the
+            // log, but give a safe, actionable reason for a known failure.
+            let section = index + 1;
+            let limit = controls.max_new_tokens;
+            let message = if error
+                .root_cause()
+                .to_string()
+                .contains("-token generation limit before producing end-of-speech")
+            {
+                format!(
+                    "Qwen3 {mode_label} reached the {limit}-token limit in section {section} of {total}. Shorten the passage or split it in Studio with [pause 300ms]."
+                )
+            } else {
+                format!("Qwen3 {mode_label} inference failed in section {section} of {total}.")
+            };
+            return Err(error.context(message));
+        }
         streaming.end_unit(inter_unit_silence(
             index,
             total,
@@ -581,6 +613,40 @@ mod tests {
     fn no_cleanup() {}
 
     #[test]
+    fn spoken_length_does_not_silently_reduce_the_requested_budget() {
+        for limit in [64, 234, 384] {
+            let mut engine = RecordingEngine::default();
+            let controls = GenerationControls::new(0.9, 50, limit).with_seed(Some(42));
+            generate_voice_clone_units(
+                &mut engine,
+                "3086731459, 7652094761, and 1342678956.",
+                "English",
+                controls,
+                &mut RecordingSink::default(),
+                &mut no_cleanup,
+            )
+            .unwrap();
+            assert!(!engine.calls.is_empty());
+            assert!(engine.calls.iter().all(|call| call.controls == controls));
+        }
+    }
+
+    #[test]
+    fn a_token_limit_failure_explains_the_fix_without_exposing_native_details() {
+        let error = generate_units(
+            "CustomVoice", "Hello.", GenerationControls::default(),
+            &mut RecordingSink::default(), &mut no_cleanup,
+            &mut |_, _, _| anyhow::bail!("private path: Qwen3 reached the 384-token generation limit before producing end-of-speech."),
+        ).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("section 1 of 1"));
+        assert!(message.contains("384"));
+        assert!(message.contains("in Studio with [pause 300ms]"));
+        assert!(!message.contains("private path"));
+        assert!(format!("{error:#}").contains("private path"));
+    }
+
+    #[test]
     #[expect(
         clippy::float_cmp,
         reason = "0.5 and 0.75 are exact in f32; samples must pass through bit for bit"
@@ -629,14 +695,7 @@ mod tests {
                 .iter()
                 .all(|call| call.instruct == "Speak warmly")
         );
-        assert!(engine.calls.iter().all(|call| {
-            call.controls
-                == controls.effective_for_text(
-                    &call.text,
-                    &call.language,
-                    MAX_TEXT_UNIT_GENERATION_TOKENS,
-                )
-        }));
+        assert!(engine.calls.iter().all(|call| call.controls == controls));
         // Each unit streams two chunks, so the chunk count tracks emitted
         // audio rather than text units.
         let units = engine.calls.len();
@@ -991,10 +1050,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(engine.calls.iter().all(|call| call.language == "auto"));
-        assert!(engine.calls.iter().all(|call| {
-            call.controls
-                == controls.effective_for_text(&call.text, "auto", MAX_TEXT_UNIT_GENERATION_TOKENS)
-        }));
+        assert!(engine.calls.iter().all(|call| call.controls == controls));
         let chunks = sink.chunks();
         assert_eq!(chunks.len(), units * 2);
         assert_eq!(summary.audio_chunk_count, units * 2);
@@ -1029,14 +1085,7 @@ mod tests {
         assert_eq!(engine.calls[0].speaker, "");
         assert_eq!(engine.calls[0].language, "english");
         assert_eq!(engine.calls[0].instruct, "A warm, low, reassuring narrator");
-        assert_eq!(
-            engine.calls[0].controls,
-            controls.effective_for_text(
-                "A short designed voice sample.",
-                "english",
-                MAX_TEXT_UNIT_GENERATION_TOKENS,
-            )
-        );
+        assert_eq!(engine.calls[0].controls, controls);
     }
 
     #[test]
@@ -1057,5 +1106,32 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "inference stopped");
         assert_eq!(failed_cleanup_count, 1);
+    }
+
+    #[test]
+    fn speech_text_ends_heading_lines_with_a_spaced_stop() {
+        assert_eq!(
+            unit_speech_text("The Bitter Lesson\nRich Sutton\nMarch 13, 2019\n"),
+            "The Bitter Lesson. Rich Sutton. March 13, 2019."
+        );
+        // Two numbered lines must not read as one decimal.
+        assert_eq!(
+            unit_speech_text("Chapter 1\n2 Background"),
+            "Chapter 1. 2 Background"
+        );
+        // The last line has no break after it, so it keeps its own ending.
+        assert_eq!(unit_speech_text("  Hello  world  "), "Hello world");
+    }
+
+    #[test]
+    fn speech_text_leaves_punctuated_blank_and_cjk_lines_alone() {
+        assert_eq!(
+            unit_speech_text("One.\nTwo,\n\nThree?\n"),
+            "One. Two, Three?"
+        );
+        assert_eq!(
+            unit_speech_text("\u{7b2c}\u{4e00}\u{7ae0}\n\u{5f00}\u{59cb}"),
+            "\u{7b2c}\u{4e00}\u{7ae0} \u{5f00}\u{59cb}"
+        );
     }
 }

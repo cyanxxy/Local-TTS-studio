@@ -13,6 +13,7 @@ anyhow.workspace = true
 # scalar implementation.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive"] }
+hf-hub = { version = "0.5", default-features = false, features = ["ureq"] }
 hound.workspace = true
 neutts = { version = "0.1.1", features = ["espeak"] }
 # 0.27 gates loading `.rten` files behind `rten_format`; the pinned NeuCodec

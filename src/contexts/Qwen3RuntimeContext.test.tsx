@@ -430,6 +430,39 @@ describe("Qwen3RuntimeProvider", () => {
     expect(downloadQwen3Model).toHaveBeenCalledTimes(2);
   });
 
+  it("downloads again, not a dead join, when a superseded download's profile is installed again", async () => {
+    const finishers: Array<() => void> = [];
+    const downloadQwen3Model = vi.fn(() => new Promise((resolve) => {
+      finishers.push(() => resolve({ modelRepo: BASE_REPO, revision: "a".repeat(40), modelDir: "/models/base", downloadedFiles: 3, skippedFiles: 0, readiness: "verified" }));
+    }));
+    window.electron = {
+      isElectron: true, platform: "darwin", arch: "arm64",
+      localTts: { getQwen3Setup: vi.fn().mockResolvedValue(setupResult()), downloadQwen3Model, subscribeQwen3DownloadProgress: vi.fn(() => () => undefined) },
+    } as never;
+    function InstallConsumer() {
+      const state = useQwen3Runtime();
+      return <>
+        <output>{`${state.profile.repo}|${state.downloadBusy}`}</output>
+        <button onClick={() => state.installModel(BASE_REPO)}>install</button>
+        <button onClick={() => state.setProfileRepo(CUSTOM_REPO)}>custom</button>
+      </>;
+    }
+    render(<Qwen3RuntimeProvider><InstallConsumer /></Qwen3RuntimeProvider>);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`${CUSTOM_REPO}|false`));
+    await act(async () => { fireEvent.click(screen.getByText("install")); });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`${BASE_REPO}|true`));
+    // Switching away drops that download's result while it is still running.
+    await act(async () => { fireEvent.click(screen.getByText("custom")); });
+    await act(async () => { finishers[0](); });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`${CUSTOM_REPO}|false`));
+
+    await act(async () => { fireEvent.click(screen.getByText("install")); });
+    expect(downloadQwen3Model).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`${BASE_REPO}|true`));
+    await act(async () => { finishers[1](); });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`${BASE_REPO}|false`));
+  });
+
   it("does not apply an old profile download after the selected profile changes", async () => {
     let finishDownload!: (value: {
       modelRepo: string;

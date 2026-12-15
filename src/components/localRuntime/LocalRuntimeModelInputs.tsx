@@ -271,6 +271,13 @@ export function LocalRuntimeModelInputs(props: Props) {
             {NEUTTS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
+        <p className="text-sm text-text-muted">
+          Before the first download, review access for the{" "}
+          <a className="underline" href={`https://huggingface.co/${props.neuttsModel}`} target="_blank" rel="noreferrer">selected NeuTTS model</a>
+          {" "}and the{" "}
+          <a className="underline" href="https://huggingface.co/neuphonic/neucodec" target="_blank" rel="noreferrer">NeuCodec decoder</a>.
+          {" "}Sign in locally with <code>hf auth login</code> using the same account.
+        </p>
         <label className="flex flex-col gap-1 text-xs font-medium text-text-secondary">
           Reference audio or codes
           <input
@@ -384,7 +391,7 @@ export function LocalRuntimeModelInputs(props: Props) {
         </label>
       </div>
       <p className="text-xs text-text-muted">
-        Qwen speaks text in passages of about 200 characters (about 100 for Chinese, Japanese, or Korean). Each passage stops at {QWEN3_MAX_NEW_TOKENS_PER_PASSAGE} tokens, about 30 seconds of speech. Reuse a seed to repeat a take.
+        Qwen uses shorter passages for numbers, Chinese, Japanese and Korean. The limit of {QWEN3_MAX_NEW_TOKENS_PER_PASSAGE} tokens allows about 30 seconds per passage. Reuse a seed to repeat a take. In Studio, insert [pause 300ms] to split a passage.
       </p>
     </div>
   );

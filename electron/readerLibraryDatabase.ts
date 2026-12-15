@@ -74,6 +74,11 @@ interface AudioChunkRow {
   audio: Uint8Array;
 }
 
+export interface ReaderAudioUsage {
+  entries: number;
+  bytes: number;
+}
+
 interface AudioPruneRow {
   cache_key: string;
   byte_length: number;
@@ -725,6 +730,27 @@ export class ReaderLibraryDatabase {
         .run(documentId, sectionId);
     }
     this.#reclaimFreePages();
+  }
+
+  /** How much Reader audio is cached, for the Settings storage screen. */
+  getAudioUsage(): ReaderAudioUsage {
+    const row = this.#database.prepare(`
+      SELECT COUNT(*) AS entries, COALESCE(SUM(byte_length), 0) AS bytes
+      FROM reader_audio
+    `).get() as { entries: number; bytes: number };
+    return { entries: Number(row.entries), bytes: Number(row.bytes) };
+  }
+
+  /**
+   * Drops every cached section of every book; the audio is regenerated on
+   * demand. Deleted pages stay in the file until a VACUUM, and in WAL mode the
+   * VACUUM itself lands in the -wal file, so without both steps clearing would
+   * free nothing on disk.
+   */
+  clearAudio(): void {
+    this.#database.prepare("DELETE FROM reader_audio").run();
+    this.#database.exec("VACUUM");
+    this.#database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
 
   /** Evicts the least recently used entries and returns how many were removed. */

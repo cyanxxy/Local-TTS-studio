@@ -51,7 +51,7 @@ export function createFileHash(algorithm: DigestAlgorithm, sizeBytes?: number): 
 }
 
 /** Feeds the rest of an open file into `hash` and returns how many bytes it read. */
-async function hashOpenFile(
+export async function hashOpenFile(
   handle: fs.FileHandle,
   hash: Hash,
   { signal, cancelledError }: CancellationOptions,

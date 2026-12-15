@@ -232,6 +232,21 @@ describe("supertonic.worker", () => {
     ]));
   });
 
+  it("uses the downloaded revision for tokenizer probes that default to main", async () => {
+    const { dispatch, postedMessages } = await loadWorkerModule();
+    dispatch({ type: "LOAD" });
+    await vi.waitFor(() => expect(postedMessages.some(message => message.type === "READY")).toBe(true));
+    const { env } = await import("@huggingface/transformers");
+    const { SUPERTONIC_MODEL_ID, SUPERTONIC_MODEL_REVISION } = await import("../constants");
+    const { buildTransformersRemoteFileUrl } = await import("../lib/supertonicRuntime");
+    const resolve = (revision: string) => buildTransformersRemoteFileUrl({
+      remoteHost: env.remoteHost, remotePathTemplate: env.remotePathTemplate,
+      modelId: SUPERTONIC_MODEL_ID, filename: "tokenizer_config.json", revision,
+    });
+    expect(resolve("main")).toBe(`https://huggingface.co/${SUPERTONIC_MODEL_ID}/resolve/${SUPERTONIC_MODEL_REVISION}/tokenizer_config.json`);
+    expect(resolve("main")).toBe(resolve(SUPERTONIC_MODEL_REVISION));
+  });
+
   it("keeps the load progress milestones for per-file download events", async () => {
     const { dispatch, postedMessages } = await loadWorkerModule();
 

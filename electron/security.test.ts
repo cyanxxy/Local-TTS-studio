@@ -54,6 +54,7 @@ describe("buildContentSecurityPolicy", () => {
     expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(policy).toContain("https://huggingface.co");
     expect(connectDirective?.split(/\s+/)).toContain("https://cas-bridge.xethub.hf.co");
+    expect(connectDirective?.split(/\s+/)).toContain("https://us.aws.cdn.hf.co");
   });
 
   it("does not allow arbitrary https image origins in production (no exfil beacon channel)", () => {

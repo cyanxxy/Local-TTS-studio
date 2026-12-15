@@ -2,12 +2,16 @@
 //! the `neutts` crate, plus the RTen NeuCodec encoder for WAV references.
 //! NeuTTS returns whole-text audio, which the request loop then frames.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use hf_hub::Cache;
+use hf_hub::api::sync::{Api, ApiBuilder, ApiError};
+use neutts::download::{CODEC_DECODER_LOCAL, CODEC_DECODER_REPO, CODEC_SOURCE_FILE};
+use open_tts_bridge_core::fs_retry::rename_with_retry;
 use serde_json::{Value, json};
 
 use crate::neucodec_encoder::{self, NeuCodecRtenEncoder};
@@ -23,6 +27,95 @@ use open_tts_bridge_core::neutts_request::{
 /// Version of the `neutts` crate in Cargo.lock, reported by the probe.
 const NEUTTS_PACKAGE_VERSION: &str = "0.1.1";
 const NEUTTS_REFERENCE_MAX_DURATION_SECONDS: u32 = 20;
+
+fn hub_client(cache: &Cache) -> Result<Api> {
+    // Keep the normal Hugging Face CLI login, but put downloads in the app's cache.
+    Ok(ApiBuilder::new()
+        .with_cache_dir(cache.path().clone())
+        .with_progress(false)
+        .build()?)
+}
+
+fn download_error(repo: &str, error: ApiError) -> anyhow::Error {
+    let message = match &error {
+        ApiError::RequestError(err)
+            if matches!(err.as_ref(), ureq::Error::StatusCode(401 | 403)) =>
+        {
+            format!(
+                "Hugging Face denied access to {repo}. Review access for the selected NeuTTS model and NeuCodec, then run `hf auth login` with that account."
+            )
+        }
+        _ => format!(
+            "Could not download {repo} from Hugging Face. Check your connection and available disk space."
+        ),
+    };
+    anyhow::Error::new(error).context(message)
+}
+
+// The upstream loader lists remote files even for a fully cached model and
+// writes the decoder relative to the process working directory.
+fn model_paths(
+    dir: &Path,
+    repo: &str,
+    client: impl Fn(&Cache) -> Result<Api>,
+) -> Result<(PathBuf, PathBuf)> {
+    let cache = Cache::new(dir.join("huggingface/hub"));
+    // Older builds saved downloads in the default Hub cache.
+    let legacy = Cache::default();
+    let caches = [&cache, &legacy];
+    let cached = caches.iter().find_map(|hub| {
+        let snapshot = hub.model(repo.to_owned()).get("")?;
+        std::fs::read_dir(snapshot)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "gguf") && path.is_file())
+    });
+    let backbone = if let Some(path) = cached {
+        path
+    } else {
+        let remote = client(&cache)?.model(repo.to_owned());
+        let info = remote.info().map_err(|e| download_error(repo, e))?;
+        let file = info
+            .siblings
+            .into_iter()
+            .map(|s| s.rfilename)
+            .find(|name| name.ends_with(".gguf") && !name.contains(['/', '\\', ':']))
+            .with_context(|| format!("No GGUF model found in {repo}"))?;
+        remote.get(&file).map_err(|e| download_error(repo, e))?
+    };
+    let decoder = dir.join(CODEC_DECODER_LOCAL);
+    if !decoder.is_file() {
+        let cached = caches.iter().find_map(|hub| {
+            hub.model(CODEC_DECODER_REPO.to_owned())
+                .get(CODEC_SOURCE_FILE)
+        });
+        let source = match cached {
+            Some(path) => path,
+            None => client(&cache)?
+                .model(CODEC_DECODER_REPO.to_owned())
+                .get(CODEC_SOURCE_FILE)
+                .map_err(|e| download_error(CODEC_DECODER_REPO, e))?,
+        };
+        std::fs::create_dir_all(dir.join("models"))?;
+        let partial = decoder.with_extension(format!("{}.partial", std::process::id()));
+        let converted = neutts::download::convert_neucodec_checkpoint(
+            &source,
+            &partial,
+            16,
+            CODEC_DECODER_REPO,
+        )
+        .context("Failed to convert the NeuCodec decoder")
+        .and_then(|()| {
+            rename_with_retry(&partial, &decoder).context("Failed to save the NeuCodec decoder")
+        });
+        if converted.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        converted?;
+    }
+    Ok((backbone, decoder))
+}
 
 struct NeuttsHost {
     model_repo: String,
@@ -56,7 +149,10 @@ impl NeuttsBackend {
             &mut self.host,
             |host| host.model_repo == model_repo,
             || {
-                let model = neutts::download::load_from_hub(model_repo)
+                let (backbone, decoder) = model_paths(&self.cache_dir, model_repo, hub_client)?;
+                let language =
+                    neutts::download::find_model(model_repo).map_or("en-us", |m| m.language);
+                let model = neutts::NeuTTS::load_with_decoder(&backbone, &decoder, language)
                     .with_context(|| format!("Failed to load Rust NeuTTS model {model_repo}"))?;
                 Ok(NeuttsHost {
                     model_repo: model_repo.to_string(),
@@ -184,7 +280,7 @@ impl Backend for NeuttsBackend {
 pub fn probe_result() -> Value {
     json!({
         "ready": true,
-        "message": "Rust NeuTTS runtime is ready. Upload a WAV reference clip or pre-encoded NeuCodec .npy codes before generating.",
+        "message": "The NeuTTS runtime is available. Model files are checked when you generate. The first download requires Hugging Face access to both the selected model and NeuCodec.",
         "runtime": "rust",
         "package": "neutts",
         "packageVersion": NEUTTS_PACKAGE_VERSION,
@@ -391,11 +487,48 @@ mod tests {
     }
 
     #[test]
+    fn cached_model_load_skips_hub_and_uses_the_model_cache_for_the_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir
+            .path()
+            .join("huggingface/hub/models--neuphonic--neutts-nano-q4-gguf");
+        let snapshot = repo.join("snapshots/revision");
+        let decoder = dir.path().join(neutts::download::CODEC_DECODER_LOCAL);
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(decoder.parent().unwrap()).unwrap();
+        std::fs::write(repo.join("refs/main"), "revision").unwrap();
+        std::fs::write(snapshot.join("voice.gguf"), b"backbone").unwrap();
+        std::fs::write(&decoder, b"decoder").unwrap();
+        let paths = model_paths(dir.path(), NEUTTS_DEFAULT_MODEL, |_| {
+            panic!("unexpected Hub call")
+        })
+        .unwrap();
+        assert_eq!(paths, (snapshot.join("voice.gguf"), decoder));
+    }
+
+    #[test]
+    fn only_permission_errors_suggest_signing_in() {
+        for status in [401, 403, 500] {
+            let error = ApiError::RequestError(Box::new(ureq::Error::StatusCode(status)));
+            let message = download_error(CODEC_DECODER_REPO, error).to_string();
+            assert!(message.contains(CODEC_DECODER_REPO));
+            assert_eq!(message.contains("hf auth login"), status != 500);
+        }
+    }
+
+    #[test]
     fn probe_reports_the_locked_neutts_version() {
         assert_eq!(
             crate::locked_package_version("neutts").as_deref(),
             Some(NEUTTS_PACKAGE_VERSION)
         );
         assert_eq!(probe_result()["packageVersion"], NEUTTS_PACKAGE_VERSION);
+        assert!(
+            probe_result()["message"]
+                .as_str()
+                .unwrap()
+                .contains("Hugging Face")
+        );
     }
 }

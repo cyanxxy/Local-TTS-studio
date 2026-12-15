@@ -44,4 +44,21 @@ describe("ModelCredits", () => {
     expect(chatterbox).toHaveTextContent("MIT");
     expect(chatterbox).toHaveTextContent("never uploaded");
   });
+
+  it("credits Qwen3-TTS and Mario Zechner's qwen3-tts-rs MLX fork", () => {
+    render(<ModelCredits idPrefix="credits" />);
+
+    const qwen3 = screen.getByRole("region", { name: "Qwen3-TTS" });
+    expect(within(qwen3).getByRole("link", { name: /qwen3-tts-rs \(MLX fork\)/ })).toHaveAttribute(
+      "href",
+      "https://github.com/badlogic/qwen3_tts_rs",
+    );
+    expect(qwen3).toHaveTextContent("by Mario Zechner");
+    expect(qwen3).toHaveTextContent("Michael Yuan");
+    expect(within(qwen3).getByRole("link", { name: /Qwen3-TTS 12Hz/ })).toHaveAttribute("href", "https://github.com/QwenLM/Qwen3-TTS");
+    expect(within(qwen3).getByRole("link", { name: /tch-rs and LibTorch/ })).toHaveAttribute(
+      "href",
+      "https://github.com/LaurentMazare/tch-rs",
+    );
+  });
 });

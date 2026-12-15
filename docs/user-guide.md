@@ -73,6 +73,8 @@ Open Settings from the slider button in the top-right corner, or press <kbd>⌘<
 | **Reading** | Literata, Inter, Outfit, or Georgia for long-form Reader documents. |
 | **Accessibility** | Reduce transparency and reduce motion independently. |
 | **Optional models** | Show or hide NeuTTS Nano/Air and Qwen3-TTS setup pages in desktop navigation. Hiding Qwen does not remove it from Studio or Reader. |
+| **Storage** (desktop) | How much each downloaded model and the Reader's cached audio take on disk, with a Delete for each and Reveal in Finder for the models folder. A deleted model downloads again when next used; deleted Reader audio is regenerated on playback. A Qwen3 folder you picked yourself is not counted. |
+| **Credits** | Each model's and runtime's licence and source, including Mario Zechner's MLX fork of `qwen3-tts-rs`. |
 
 Preferences persist locally and apply across Studio, Reader, and desktop runtime pages.
 

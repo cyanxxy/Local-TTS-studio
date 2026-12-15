@@ -304,6 +304,9 @@ async function loadModel({ forceReload = false, preferredVoice, debugProfiling =
 
     const progress = createLoadProgress({ report: postLoadProgress, range: [0, PIPELINE_PROGRESS_MAX] });
     progress.reset();
+    // Transformers.js probes the tokenizer without passing the pipeline
+    // revision. Give those metadata checks the same URL as the cached file.
+    env.remotePathTemplate = `{model}/resolve/${SUPERTONIC_MODEL_REVISION}/`;
     await initializeTransformersCache();
     const loaded = await loadWithBackendFallback<TextToAudioPipeline>({
       backends: BACKENDS,

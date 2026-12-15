@@ -224,14 +224,16 @@ describe("TypeScript and Rust bridge parity", () => {
   });
 
   it("agrees on the Qwen3 token budget and text-unit chunking", async () => {
-    const { QWEN3_CJK_CHARACTER_WEIGHT, QWEN3_UNIT_MAX_CHARS } = await import(QWEN_CHUNKING_MODULE) as {
+    const { QWEN3_CJK_CHARACTER_WEIGHT, QWEN3_DIGIT_CHARACTER_WEIGHT, QWEN3_UNIT_MAX_CHARS } = await import(QWEN_CHUNKING_MODULE) as {
       QWEN3_CJK_CHARACTER_WEIGHT: number;
+      QWEN3_DIGIT_CHARACTER_WEIGHT: number;
       QWEN3_UNIT_MAX_CHARS: number;
     };
     expect(QWEN3_MAX_NEW_TOKENS_PER_PASSAGE).toBe(rust("MAX_TEXT_UNIT_GENERATION_TOKENS"));
     expect(QWEN3_MIN_NEW_TOKENS).toBe(rust("MIN_GENERATION_TOKENS"));
     expect(QWEN3_UNIT_MAX_CHARS).toBe(rust("CUSTOM_VOICE_UNIT_CHARS"));
     expect(QWEN3_CJK_CHARACTER_WEIGHT).toBe(rust("CJK_CHAR_WEIGHT"));
+    expect(QWEN3_DIGIT_CHARACTER_WEIGHT).toBe(rust("DIGIT_CHAR_WEIGHT"));
   });
 
   it("agrees on the NeuTTS models and the default one", () => {
