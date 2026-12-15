@@ -63,6 +63,8 @@ All notable changes to Open TTS are documented here.
   longer switch between Studio and Reader.
 - Supertonic 2 uses the cached tokenizer offline. NeuTTS checks cached weights
   before contacting Hugging Face and explains how to request access.
+- The Rust bridge uses `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 - Desktop Reader audio was never cached: every save stalled for five minutes
   and failed with "Saving cached Reader audio timed out", because the preload
   transferred each chunk's ArrayBuffer to main's `MessagePortMain`, which
