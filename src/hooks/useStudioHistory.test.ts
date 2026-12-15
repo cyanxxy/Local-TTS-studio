@@ -321,15 +321,33 @@ class MockAudioContext {
 }
 
 describe("useStudioHistory with the shared player across a Reader visit", () => {
+  // Frames still pending when a test ends are cancelled before the stubs go:
+  // one that fired afterwards would run the player's loop against a missing
+  // requestAnimationFrame and fail the run with an unhandled error.
+  const pendingFrames = new Set<ReturnType<typeof setTimeout>>();
+
   beforeEach(() => {
     vi.stubGlobal("AudioContext", MockAudioContext as unknown as typeof AudioContext);
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 16) as unknown as number);
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      const id = setTimeout(() => {
+        pendingFrames.delete(id);
+        callback(0);
+      }, 16);
+      pendingFrames.add(id);
+      return id as unknown as number;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      const timer = id as unknown as ReturnType<typeof setTimeout>;
+      clearTimeout(timer);
+      pendingFrames.delete(timer);
+    });
     vi.stubGlobal("indexedDB", new IDBFactory());
     vi.stubGlobal("IDBKeyRange", IDBKeyRange);
   });
 
   afterEach(() => {
+    for (const id of pendingFrames) clearTimeout(id);
+    pendingFrames.clear();
     vi.unstubAllGlobals();
   });
 
