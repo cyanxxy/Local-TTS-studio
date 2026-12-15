@@ -10,7 +10,9 @@ type ReaderLibraryOperation =
   | "getActiveDocumentId"
   | "setActiveDocumentId"
   | "getAudioSignature"
-  | "deleteAudio";
+  | "deleteAudio"
+  | "getAudioUsage"
+  | "clearAudio";
 
 interface PendingRequest {
   resolve: (value: unknown) => void;

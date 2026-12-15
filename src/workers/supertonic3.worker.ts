@@ -8,6 +8,7 @@ import {
   SUPERTONIC3_VOICES,
 } from "../constants";
 import { chunkForSupertonicDetailed } from "../lib/chunking";
+import { SUPERTONIC3_CACHE_NAME } from "../lib/supertonic3Cache";
 import { resolveSentenceSpeed, tuneChunkText } from "../lib/textTuning";
 import { TRANSFORMERS_ONNX_WASM_ASSETS } from "../lib/onnxWasmAssets";
 import { getSafeWasmThreadCount } from "../lib/onnxRuntime";
@@ -33,7 +34,6 @@ import {
   type Supertonic3Runtime,
 } from "../lib/supertonic3Runtime";
 
-const CACHE_NAME = "transformers-cache-supertonic3-v1";
 const MODEL_FILES = [
   "onnx/tts.json",
   "onnx/unicode_indexer.json",
@@ -156,7 +156,7 @@ async function fetchAsset(file: string, progress?: LoadProgress, signal?: AbortS
   const expected = ASSET_INTEGRITY[file];
   if (!expected) throw new Error(`Supertonic 3 ${file} is not a pinned asset.`);
   const url = assetUrl(file);
-  const cache = typeof caches === "undefined" ? null : await caches.open(CACHE_NAME);
+  const cache = typeof caches === "undefined" ? null : await caches.open(SUPERTONIC3_CACHE_NAME);
   const cached = await cache?.match(url);
   if (cached) {
     const buffer = await cached.arrayBuffer();
@@ -248,7 +248,7 @@ async function loadModel({ forceReload = false }: LoadMessage): Promise<void> {
     await generations.idle();
     clearStyles();
     await disposeRuntime(previousRuntime);
-    if (forceReload && typeof caches !== "undefined") await caches.delete(CACHE_NAME);
+    if (forceReload && typeof caches !== "undefined") await caches.delete(SUPERTONIC3_CACHE_NAME);
     progress.reset();
     // The asyncify build is the one the onnxruntime-web/webgpu entry runs
     // WebGPU on; the default entry would need the JSEP build instead and fail

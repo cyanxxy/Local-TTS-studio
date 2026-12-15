@@ -9,7 +9,14 @@ import {
   clearPersistentCacheStorage,
   getPersistentCacheNames,
 } from "./persistentCache";
+import { SUPERTONIC3_CACHE_NAME } from "./supertonic3Cache";
 import { resetTransformersCacheInitialization } from "./transformersCache";
+
+/**
+ * Engines whose downloads live in this renderer's Cache Storage: the browser
+ * engines, plus Supertonic 3, whose desktop-only worker runs in the renderer.
+ */
+export type CacheStorageModel = ModelType | "supertonic3";
 
 export interface ClearModelCacheResult {
   deletedKeys: string[];
@@ -45,25 +52,26 @@ function isTransformersCacheEntryCacheKey(key: string): boolean {
  * rather than in the shared Transformers.js cache, so clearing one is deleting
  * that cache (a Piper cache holds every voice downloaded so far).
  */
-const OWN_CACHE_NAMES: Partial<Record<ModelType, string>> = {
+const OWN_CACHE_NAMES: Partial<Record<CacheStorageModel, string>> = {
   kitten: KITTEN_CACHE_NAME,
   paradee: PARADEE_CACHE_NAME,
   piper: PIPER_CACHE_NAME,
+  supertonic3: SUPERTONIC3_CACHE_NAME,
 };
 
 /** Chatterbox keeps its pinned files in the shared Transformers.js cache, under these repositories. */
-const EXTRA_MODEL_REPOS: Partial<Record<ModelType, readonly string[]>> = {
+const EXTRA_MODEL_REPOS: Partial<Record<CacheStorageModel, readonly string[]>> = {
   chatterbox: [CHATTERBOX_MODEL_ID, CHATTERBOX_DEFAULT_VOICE.modelId],
 };
 
-function getModelCacheUrlMarkers(model: ModelType): string[] {
+function getModelCacheUrlMarkers(model: CacheStorageModel): string[] {
   const modelIds = model in MODELS
     ? [MODELS[model as keyof typeof MODELS].id]
     : [...(EXTRA_MODEL_REPOS[model] ?? [])];
   return modelIds.flatMap((modelId) => [modelId, encodeURIComponent(modelId)]);
 }
 
-function matchesModelCacheUrl(url: string, model: ModelType): boolean {
+function matchesModelCacheUrl(url: string, model: CacheStorageModel): boolean {
   return getModelCacheUrlMarkers(model).some((marker) => url.includes(marker));
 }
 
@@ -100,8 +108,54 @@ export async function clearModelCache(): Promise<ClearModelCacheResult> {
   return { deletedKeys: Array.from(new Set(deletedKeys)) };
 }
 
+/** A response's stored size: its Content-Length when it carries one, else its body. */
+async function cachedResponseBytes(cache: Cache, request: Request): Promise<number> {
+  const response = await cache.match(request);
+  if (!response) return 0;
+  const length = Number(response.headers.get("content-length"));
+  if (Number.isFinite(length) && length > 0) return length;
+  return (await response.blob()).size;
+}
+
+async function sumCachedBytes(cache: Cache, requests: readonly Request[]): Promise<number> {
+  const sizes = await Promise.all(requests.map((request) => cachedResponseBytes(cache, request)));
+  return sizes.reduce((total, size) => total + size, 0);
+}
+
+/**
+ * Bytes a model's downloads take in Cache Storage, counted over the same
+ * entries `clearModelCacheForModel` removes. The IndexedDB fallback is only
+ * used where Cache Storage is missing, which the desktop app never is.
+ */
+export async function getModelCacheBytes(model: CacheStorageModel): Promise<number> {
+  if (!isCacheStorageAvailable()) return 0;
+
+  const ownCacheName = OWN_CACHE_NAMES[model];
+  if (ownCacheName !== undefined) {
+    if (!(await caches.has(ownCacheName))) return 0;
+    const cache = await caches.open(ownCacheName);
+    return sumCachedBytes(cache, await cache.keys());
+  }
+
+  let bytes = 0;
+  for (const key of await caches.keys()) {
+    if (key === "kokoro-voices") {
+      if (model === "kokoro") {
+        const cache = await caches.open(key);
+        bytes += await sumCachedBytes(cache, await cache.keys());
+      }
+      continue;
+    }
+    if (!isTransformersCacheEntryCacheKey(key) || Object.values(OWN_CACHE_NAMES).includes(key)) continue;
+    const cache = await caches.open(key);
+    const requests = (await cache.keys()).filter((request) => matchesModelCacheUrl(request.url, model));
+    bytes += await sumCachedBytes(cache, requests);
+  }
+  return bytes;
+}
+
 export async function clearModelCacheForModel(
-  model: ModelType,
+  model: CacheStorageModel,
 ): Promise<ClearModelCacheForModelResult> {
   const deletedKeys = new Set<string>();
   let deletedEntries = 0;

@@ -409,6 +409,7 @@ describe("LocalRuntimePage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByRole("button", { name: /^generate$/i })).toBeEnabled());
     const maxTokens = screen.getByLabelText("Max tokens per passage");
+    expect(screen.getByText(/In Studio,.*\[pause 300ms\]/)).toBeInTheDocument();
     expect(maxTokens).toHaveAttribute("max", "384");
     fireEvent.change(maxTokens, { target: { value: "4096" } });
     fireEvent.blur(maxTokens);
@@ -539,6 +540,15 @@ describe("LocalRuntimePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Repair model download" }));
     await waitFor(() => expect(downloadQwen3Model).toHaveBeenCalledWith({ modelRepo: CUSTOM_REPO }));
     expect(screen.getByLabelText("Model directory")).toHaveValue(CUSTOM_PATH);
+  });
+
+  it("links to access requirements for the selected NeuTTS model and its decoder", async () => {
+    probe.mockResolvedValue({ ready: true, message: "NeuTTS ready", runtime: "rust", package: "neutts" });
+    renderPage("neutts");
+    const select = await screen.findByLabelText("NeuTTS model");
+    fireEvent.change(select, { target: { value: "neuphonic/neutts-air-q4-gguf" } });
+    expect(screen.getByRole("link", { name: "selected NeuTTS model" })).toHaveAttribute("href", "https://huggingface.co/neuphonic/neutts-air-q4-gguf");
+    expect(screen.getByRole("link", { name: "NeuCodec decoder" })).toHaveAttribute("href", "https://huggingface.co/neuphonic/neucodec");
   });
 
   it("preserves the NeuTTS generation contract", async () => {

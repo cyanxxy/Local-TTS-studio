@@ -9,6 +9,9 @@ const CLAUSE_BOUNDARIES: &[char] = &[',', ':', '，', '：', '、'];
 /// than a Latin one. Counting CJK twice keeps a unit's spoken length, and so
 /// its generation budget, in the same range for both.
 pub const CJK_CHAR_WEIGHT: usize = 2;
+/// A ten-digit number can take 5-6 seconds to speak. Allow at most
+/// 25 digits in a 200-point unit, leaving headroom for slower voices.
+pub const DIGIT_CHAR_WEIGHT: usize = 8;
 
 /// Mirrored by `buildQwen3TextUnits` in `src/lib/qwenChunking.ts`. Both sides
 /// must produce identical unit boundaries: the renderer maps Rust's
@@ -44,6 +47,13 @@ pub fn split_text_units(text: &str, max_chars: usize) -> Result<Vec<String>> {
             }
             if weight >= max_chars {
                 hard_end = end;
+                // A stop after the last digit should not become a spoken unit.
+                if ch.is_ascii_digit()
+                    && let Some(stop) = next
+                    && is_boundary(stop, Some(ch), text[end..].chars().nth(1))
+                {
+                    preferred_end = Some(end + stop.len_utf8());
+                }
                 break;
             }
             previous = Some(ch);
@@ -67,7 +77,13 @@ pub fn split_text_units(text: &str, max_chars: usize) -> Result<Vec<String>> {
 }
 
 pub fn char_weight(ch: char) -> usize {
-    if is_cjk(ch) { CJK_CHAR_WEIGHT } else { 1 }
+    if ch.is_ascii_digit() {
+        DIGIT_CHAR_WEIGHT
+    } else if is_cjk(ch) {
+        CJK_CHAR_WEIGHT
+    } else {
+        1
+    }
 }
 
 /// Punctuation between two ASCII digits ("3.14", "1,000", "10:30") is part of
@@ -111,6 +127,12 @@ mod tests {
         assert_eq!(units.len(), 19);
         assert!(units.iter().all(|unit| unit.ends_with('。')));
         assert_eq!(units.concat(), text);
+    }
+
+    #[test]
+    fn a_number_filling_the_unit_keeps_its_final_stop() {
+        let text = format!("{}.", "1".repeat(25));
+        assert_eq!(split_text_units(&text, 200).unwrap(), vec![text]);
     }
 
     #[test]
@@ -177,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_cjk_unit_at_the_budget_fits_the_per_unit_token_cap() {
-        use super::super::config::{GenerationControls, MAX_TEXT_UNIT_GENERATION_TOKENS};
+        use super::super::config::MAX_TEXT_UNIT_GENERATION_TOKENS;
 
         let text = "这是一个没有标点的很长的中文句子".repeat(20);
         for unit in split_text_units(&text, 200).unwrap() {
@@ -185,12 +207,6 @@ mod tests {
             // is at most ~3.1 frames per character.
             let expected_frames = unit.chars().count() * 25 / 8;
             assert!(expected_frames <= usize::try_from(MAX_TEXT_UNIT_GENERATION_TOKENS).unwrap());
-            let controls = GenerationControls::default().effective_for_text(
-                &unit,
-                "chinese",
-                MAX_TEXT_UNIT_GENERATION_TOKENS,
-            );
-            assert!(usize::try_from(controls.max_new_tokens).unwrap() >= expected_frames);
         }
     }
 
@@ -198,6 +214,16 @@ mod tests {
     #[test]
     fn parity_fixtures_shared_with_the_renderer() {
         let split = |text: &str| split_text_units(text, 200).unwrap();
+        assert_eq!(
+            split(
+                "Please read the numbers 3124589371, 9856314702, 3086731459, 7652094761, and 1342678956."
+            ),
+            vec![
+                "Please read the numbers 3124589371, 9856314702,",
+                " 3086731459, 7652094761,",
+                " and 1342678956."
+            ]
+        );
         assert_eq!(split("Hello. World"), vec!["Hello.", " World"]);
         assert_eq!(split("One, two; three."), vec!["One, two; three."]);
         assert_eq!(split("Heading\nBody text"), vec!["Heading\n", "Body text"]);
@@ -215,9 +241,9 @@ mod tests {
     fn punctuation_inside_numbers_is_not_a_boundary() {
         let text = format!(
             "Pi is 3.14159 and the total is 1,000 at 10:30. {}",
-            "x".repeat(40)
+            "x".repeat(190)
         );
-        let units = split_text_units(&text, 50).unwrap();
+        let units = split_text_units(&text, 200).unwrap();
         assert_eq!(units[0], "Pi is 3.14159 and the total is 1,000 at 10:30.");
         assert_eq!(units.concat(), text);
     }

@@ -4,6 +4,18 @@ All notable changes to Open TTS are documented here.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-15
+
+### Added
+
+- Settings → Storage (desktop) shows what every downloaded model and the
+  Reader's cached audio take on disk, deletes each one, and reveals the models
+  folder in Finder / Explorer.
+- Settings → Credits lists Qwen3-TTS and the Rust runtime that runs it:
+  Mario Zechner's MLX fork of `qwen3-tts-rs`
+  (<https://github.com/badlogic/qwen3_tts_rs>), built on Michael Yuan's
+  original.
+
 ### Changed
 
 - Kitten TTS 2 replaces Kitten TTS Nano 0.8. It comes in three sizes from
@@ -28,6 +40,35 @@ All notable changes to Open TTS are documented here.
 
 ### Fixed
 
+- Qwen3 splits number-heavy text into shorter passages, honors the selected
+  token limit and identifies the section that ran out of tokens.
+- Interrupted Qwen3 weight downloads can resume, including after Cancel or
+  quitting the app, which used to throw the partial file away. Open TTS
+  checks the full file against the published SHA-256 digest and retries a bad
+  resume from scratch. The checkpoint is now `<file>.resume`: the Xet
+  downloader's leftover `.download` file is no longer mistaken for a prefix,
+  which cost a second full download. A checkpoint that cannot be claimed, for
+  example on a full disk, is deleted instead of failing every later attempt,
+  and resuming renames it instead of copying gigabytes.
+- Qwen3 speaks a title or heading line as its own sentence ("The Bitter
+  Lesson. Rich Sutton.") instead of running "Lesson.The" together, and no
+  longer reads two numbered lines such as "Chapter 1" / "2 Background" as
+  the decimal "1.2". The bridge now adds the stop.
+- Installing a Qwen3 model again after switching profiles mid-download no
+  longer shows "Downloading…" while nothing downloads.
+- A Reader look-ahead or other new Qwen3 request can no longer take the
+  bridge between two sections of a running export or stream, which made the
+  next section fail with "A qwen3 generation is already running".
+- With NumLock off, Ctrl+Numpad1 / Ctrl+Numpad2 (Ctrl+End / Ctrl+Down) no
+  longer switch between Studio and Reader.
+- Supertonic 2 uses the cached tokenizer offline. NeuTTS checks cached weights
+  before contacting Hugging Face and explains how to request access.
+- The Rust bridge uses `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+- Desktop Reader audio was never cached: every save stalled for five minutes
+  and failed with "Saving cached Reader audio timed out", because the preload
+  transferred each chunk's ArrayBuffer to main's `MessagePortMain`, which
+  received it as a null message. Chunks are now cloned.
 - The second Audio8 generation in a session crashed the whole desktop app
   (SIGTRAP in ONNX Runtime's `BFCArena::Extend`). Audio8 runs in a worker
   thread of Electron's main process, where malloc is Chromium's PartitionAlloc,

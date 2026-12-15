@@ -16,6 +16,8 @@ export const IPC_INVOKE_CHANNELS = [
   "reader-library:set-active-document-id",
   "reader-library:get-audio-signature",
   "reader-library:delete-audio",
+  "reader-library:get-audio-usage",
+  "reader-library:clear-audio",
   "document:import",
   "document:import-url",
   "local-tts:probe",
@@ -34,6 +36,7 @@ export const IPC_INVOKE_CHANNELS = [
   "audio8:cancel",
   "audio8:cache-info",
   "audio8:clear-cache",
+  "app:reveal-model-cache",
 ] as const;
 
 /** Fire-and-forget messages (`ipcRenderer.send` → `ipcMain.on`). */

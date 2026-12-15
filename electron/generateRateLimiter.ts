@@ -64,7 +64,13 @@ export function createGenerateRateLimiter<TModel extends string>({
       // A new job that arrives just after another finished (the Reader's
       // look-ahead, the next audiobook section) waits out the rest of the
       // window once instead of failing; the window still caps the rate.
+      // While a multi-section job is between sections, its next section owns
+      // the bridge for the window: a newcomer that waited could start just
+      // before that section arrives and make it fail as "already running".
       const waitMs = cooldownLeftMs(current);
+      if (waitMs > 0 && current.nextContinuation) {
+        throw new Error("Too many generation requests. Please wait a moment and try again.");
+      }
       if (waitMs > 0) {
         await wait(waitMs);
         current = state.get(model) ?? current;

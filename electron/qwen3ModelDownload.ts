@@ -4,7 +4,7 @@ import { renameWithRetry } from "./fsRetry";
 import { FileDigestCache } from "./nativeModels/fileDigest";
 import { readHubJson, requestUrl, type UrlRequest } from "./nativeModels/hubHttps";
 import { createProgressThrottle } from "./nativeModels/progressThrottle";
-import { downloadVerifiedFile, type DownloadFailure } from "./nativeModels/verifiedDownload";
+import { downloadVerifiedFile, resumeCheckpointPath, type DownloadFailure } from "./nativeModels/verifiedDownload";
 import { QWEN3_OPTIONAL_MODEL_FILES, type Qwen3Profile } from "./qwen3Profiles";
 
 // Re-exported so the main process keeps one import site for Qwen3 downloads.
@@ -79,7 +79,7 @@ export interface Qwen3ProgressSenderTarget {
 interface HuggingFaceSibling {
   rfilename?: unknown;
   size?: unknown;
-  lfs?: { oid?: unknown; size?: unknown };
+  lfs?: { oid?: unknown; sha256?: unknown; size?: unknown };
 }
 
 interface HuggingFaceModelInfo {
@@ -148,7 +148,7 @@ function encodedRepo(repo: string): string {
 function toHubFile(filePath: string, sibling: HuggingFaceSibling): HubFile {
   const lfsSize = sibling.lfs?.size;
   const size = typeof lfsSize === "number" ? lfsSize : sibling.size;
-  const oid = sibling.lfs?.oid;
+  const oid = sibling.lfs?.sha256 ?? sibling.lfs?.oid;
   return {
     path: filePath,
     ...(typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? { sizeBytes: size } : {}),
@@ -233,7 +233,8 @@ export async function downloadHuggingFaceFile(
     idleTimeoutMs: IDLE_DOWNLOAD_TIMEOUT_MS,
     onBytes: onProgress,
     checkContentLength: true,
-    // Builds before process-unique partials used one fixed name per file.
+    // A previous attempt can supply a prefix only for a digest-pinned file.
+    resume: true,
     legacyPartialPaths: [`${destination}.download`],
     signal,
     cancelledError: downloadCancelledError,
@@ -391,6 +392,29 @@ async function downloadViaXet(
   return { downloaded, ...verified };
 }
 
+/** An incomplete old folder cannot be adopted as a model. Recover only the
+ * pinned weight prefix, and only on a download to the managed revision path.
+ * A hard link claims the checkpoint without replacing a newer attempt.
+ */
+async function recoverLegacyWeight(profile: Qwen3Profile, modelDir: string, file: HubFile): Promise<void> {
+  const name = profile.repo.split("/").at(-1);
+  if (!name || path.basename(modelDir) !== `${name}-${profile.revision.slice(0, 12)}`
+    || !file.sha256 || !file.sizeBytes || !file.path.endsWith(".safetensors")) return;
+  const legacyDir = path.join(path.dirname(modelDir), name);
+  const oldPath = resolveDownloadDestination(legacyDir, file.path) + ".download";
+  // Old builds kept the partial as ".download"; this build resumes from its own checkpoint.
+  const checkpoint = resumeCheckpointPath(resolveDownloadDestination(modelDir, file.path));
+  const stat = await fs.lstat(oldPath).catch(() => undefined);
+  if (!stat?.isFile() || stat.size === 0 || stat.size >= file.sizeBytes) return;
+  await fs.mkdir(path.dirname(checkpoint), { recursive: true });
+  try {
+    await fs.link(oldPath, checkpoint);
+    await fs.unlink(oldPath);
+  } catch {
+    // A competing transfer or a filesystem without links can start fresh.
+  }
+}
+
 export async function downloadQwen3Model(
   profile: Qwen3Profile,
   modelDir: string,
@@ -431,6 +455,7 @@ export async function downloadQwen3Model(
       });
       continue;
     }
+    await recoverLegacyWeight(profile, modelDir, file);
     const url = `https://huggingface.co/${profile.repo}/resolve/${profile.revision}/${encodeHuggingFacePath(file.path)}`;
     // One throttle per file: a file's first and last updates always reach the
     // renderer, and the flush below delivers the final count even when neither

@@ -169,6 +169,10 @@ interface ReaderLibraryBridge {
   // Optional so older preloads can omit it.
   getAudioSignature?: (documentId: string, sectionId: string) => Promise<string | null>;
   deleteAudio: (documentId: string, sectionId?: string) => Promise<void>;
+  // Size of every book's cached audio, and a clear for all of it. Optional so
+  // older preloads can omit them.
+  getAudioUsage?: () => Promise<{ entries: number; bytes: number }>;
+  clearAudio?: () => Promise<void>;
   // Quitting asks every window to write out its debounced Reader edits and
   // holds the shutdown until the listener's promise settles. Optional so test
   // fixtures and older preloads can omit it.
@@ -281,6 +285,10 @@ declare global {
       appearance?: {
         /** Hands the app's colour theme to the native side (vibrancy, native controls). */
         setThemeSource: (source: "system" | "light" | "dark") => void;
+      };
+      storage?: {
+        /** Opens the downloaded-models folder in Finder / Explorer; resolves with its path. */
+        revealModelCache: () => Promise<{ path: string }>;
       };
     };
   }

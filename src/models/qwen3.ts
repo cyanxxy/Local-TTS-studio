@@ -193,6 +193,32 @@ export const qwen3Engine = {
     ],
   },
   capabilities,
+  credits: [
+    {
+      name: "Qwen3-TTS 12Hz",
+      author: "Qwen team, Alibaba Cloud",
+      license: "Apache-2.0",
+      licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+      sourceUrl: "https://github.com/QwenLM/Qwen3-TTS",
+      note: "Apple Silicon uses the mlx-community 6-bit conversions; Windows x64 runs the official safetensors. Reference clips for voice cloning stay on this device.",
+    },
+    {
+      name: "qwen3-tts-rs (MLX fork)",
+      author: "Mario Zechner",
+      license: "Apache-2.0",
+      licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+      sourceUrl: "https://github.com/badlogic/qwen3_tts_rs",
+      note: "The Rust runtime Open TTS vendors to run Qwen3-TTS. Mario's fork adds the MLX backend and the quantized layers the 6-bit models need; it builds on qwen3-tts-rs by Michael Yuan (Second State).",
+    },
+    {
+      name: "tch-rs and LibTorch",
+      author: "Laurent Mazare; the PyTorch project",
+      license: "Apache-2.0 / MIT (tch-rs), BSD-3-Clause (LibTorch)",
+      licenseUrl: "https://github.com/pytorch/pytorch/blob/main/LICENSE",
+      sourceUrl: "https://github.com/LaurentMazare/tch-rs",
+      note: "Run Qwen3-TTS on Windows x64: tch-rs binds the Rust runtime to LibTorch, PyTorch's C++ library.",
+    },
+  ],
   defaultSettings: {
     profileRepo: null,
     speaker: QWEN3_ENGINE_DEFAULT_SPEAKER,
