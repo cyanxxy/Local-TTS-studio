@@ -211,16 +211,14 @@ function saveReaderAudio(value: unknown): Promise<void> {
         return;
       }
       const chunk = chunks[nextOrder] as Record<string, unknown> & { audio: ArrayBuffer };
-      const { audio: sourceAudio, ...chunkMetadata } = chunk;
-      // Keep the renderer/player's immutable source buffer intact, but transfer
-      // the one persistence copy through both MessagePort hops instead of
-      // cloning that copy again.
-      const audio = sourceAudio.slice(0);
+      // Cloned, not transferred: an ArrayBuffer in the transfer list reaches
+      // main's MessagePortMain as a null message, so every save stalled until
+      // its timeout. The clone also leaves the player's source buffer intact.
       channel.port1.postMessage({
         type: "chunk",
         order: nextOrder,
-        chunk: { ...chunkMetadata, audio },
-      }, [audio]);
+        chunk,
+      });
     };
 
     const timeout = setTimeout(() => {
@@ -426,6 +424,8 @@ contextBridge.exposeInMainWorld("electron", {
     deleteAudio: (documentId: string, sectionId?: string) => (
       ipcRenderer.invoke("reader-library:delete-audio", { documentId, sectionId })
     ),
+    getAudioUsage: () => ipcRenderer.invoke("reader-library:get-audio-usage"),
+    clearAudio: () => ipcRenderer.invoke("reader-library:clear-audio"),
     subscribeFlushRequests: (listener: () => Promise<void> | void) => {
       const wrapped = (_event: IpcRendererEvent, payload: unknown) => {
         const token = isRecord(payload) ? payload.token : undefined;
@@ -495,6 +495,9 @@ contextBridge.exposeInMainWorld("electron", {
     setThemeSource: (source: "system" | "light" | "dark") => {
       ipcRenderer.send("app:set-theme-source", { source });
     },
+  },
+  storage: {
+    revealModelCache: () => ipcRenderer.invoke("app:reveal-model-cache"),
   },
   audio8: {
     load: (request: { requestId: string }) => ipcRenderer.invoke("audio8:load", request),

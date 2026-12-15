@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
+  HardDrive,
   Info,
   Keyboard,
   Monitor,
@@ -21,6 +22,7 @@ import type {
 } from "../lib/appPreferences";
 import { APP_SHORTCUT_GROUPS } from "../lib/appShortcuts";
 import { ModelCredits } from "./ModelCredits";
+import { StorageSettings } from "./StorageSettings";
 import { useFocusTrap } from "./reader/useFocusTrap";
 
 interface AppSettingsDialogProps {
@@ -64,12 +66,13 @@ const READING_FONTS: Array<{ value: ReadingFont; label: string; family: string }
   { value: "georgia", label: "Georgia", family: 'Georgia, "Times New Roman", serif' },
 ];
 
-type SettingsSection = "appearance" | "shortcuts" | "models" | "credits";
+type SettingsSection = "appearance" | "shortcuts" | "models" | "storage" | "credits";
 
 const SECTION_TITLES: Record<SettingsSection, string> = {
   appearance: "Appearance",
   shortcuts: "Keyboard shortcuts",
   models: "Optional models",
+  storage: "Storage & data",
   credits: "Credits",
 };
 
@@ -200,6 +203,15 @@ export function AppSettingsDialog({
                 <Sparkles size={15} /> Optional models
               </button>
             )}
+            {desktopModelsAvailable && (
+              <button
+                type="button"
+                onClick={() => setSection("storage")}
+                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-base font-medium transition-colors ${section === "storage" ? "bg-accent-light text-accent" : "text-text-secondary hover:bg-text-primary/[0.07]"}`}
+              >
+                <HardDrive size={15} /> Storage
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSection("credits")}
@@ -247,6 +259,15 @@ export function AppSettingsDialog({
                 className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "models" ? "bg-accent-light text-accent" : "text-text-muted"}`}
               >
                 Optional models
+              </button>
+            )}
+            {desktopModelsAvailable && (
+              <button
+                type="button"
+                onClick={() => setSection("storage")}
+                className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "storage" ? "bg-accent-light text-accent" : "text-text-muted"}`}
+              >
+                Storage
               </button>
             )}
             <button
@@ -413,6 +434,8 @@ export function AppSettingsDialog({
                   ))}
                 </div>
               </div>
+            ) : section === "storage" ? (
+              <StorageSettings />
             ) : section === "credits" ? (
               <ModelCredits idPrefix={`${titleId}-credits`} />
             ) : (

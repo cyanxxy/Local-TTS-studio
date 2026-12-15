@@ -12,6 +12,7 @@ import type { UrlRequest } from "./hubHttps";
 import {
   downloadVerifiedFile,
   removeAbandonedPartials,
+  resumeCheckpointPath,
   type DownloadFailure,
   type VerifiedDownloadOptions,
 } from "./verifiedDownload";
@@ -341,6 +342,150 @@ describe("downloadVerifiedFile", () => {
         .rejects.toThrow("EPERM");
       expect(partialsOf(destination)).toEqual([]);
     });
+  });
+});
+
+describe("resumable downloads", () => {
+  const body = Buffer.from(Array.from({ length: 64 }, (_, index) => index));
+  const pinned = { sizeBytes: body.byteLength, digest: { algorithm: "sha256" as const, value: sha256(body) } };
+
+  /** A server that honors Range and records the offset of every request. */
+  function rangeServer() {
+    const offsets: Array<number | undefined> = [];
+    const request: UrlRequest = (_url, _signal, rangeStart) => {
+      offsets.push(rangeStart);
+      if (!rangeStart) return Promise.resolve(respond(body));
+      return Promise.resolve(respond(body.subarray(rangeStart), {
+        statusCode: 206,
+        headers: { "content-range": `bytes ${rangeStart}-${body.byteLength - 1}/${body.byteLength}` },
+      }));
+    };
+    return { request, offsets };
+  }
+
+  function resumable(destination: string, request: UrlRequest, overrides: Partial<VerifiedDownloadOptions> = {}) {
+    return download({ destination, request, expected: pinned, resume: true, ...overrides });
+  }
+
+  function newDestination() {
+    return path.join(makeTempDir(), "model.bin");
+  }
+
+  it("keeps the prefix as a checkpoint when cancelled mid-body, and the next attempt resumes from it", async () => {
+    const destination = newDestination();
+    const checkpoint = resumeCheckpointPath(destination);
+    const stream = new PassThrough();
+    const controller = new AbortController();
+    const pending = resumable(destination, () => Promise.resolve(respond(stream)), { signal: controller.signal });
+    stream.write(body.subarray(0, 16));
+    await waitFor(() => partialsOf(destination).length === 1
+      && fs.statSync(path.join(path.dirname(destination), partialsOf(destination)[0]!)).size === 16);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow("Example download cancelled.");
+    expect(partialsOf(destination)).toEqual([]);
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(fs.readFileSync(checkpoint)).toEqual(body.subarray(0, 16));
+
+    const server = rangeServer();
+    await resumable(destination, server.request);
+    expect(server.offsets).toEqual([16]);
+    expect(fs.readFileSync(destination)).toEqual(body);
+    expect(fs.existsSync(checkpoint)).toBe(false);
+  });
+
+  it("keeps an existing checkpoint when the next attempt is cancelled or fails before the body", async () => {
+    const destination = newDestination();
+    const checkpoint = resumeCheckpointPath(destination);
+    const prefix = body.subarray(0, 24);
+    fs.writeFileSync(checkpoint, prefix);
+
+    const afterHeaders = new AbortController();
+    const response = respond(new PassThrough(), { statusCode: 206, headers: { "content-range": "bytes 24-63/64" } });
+    await expect(resumable(destination, () => {
+      afterHeaders.abort();
+      return Promise.resolve(response);
+    }, { signal: afterHeaders.signal })).rejects.toThrow("Example download cancelled.");
+    expect(fs.readFileSync(checkpoint)).toEqual(prefix);
+    expect(partialsOf(destination)).toEqual([]);
+
+    await expect(resumable(destination, () => Promise.reject(new Error("offline")))).rejects.toThrow("offline");
+    expect(fs.readFileSync(checkpoint)).toEqual(prefix);
+    expect(partialsOf(destination)).toEqual([]);
+
+    const server = rangeServer();
+    await resumable(destination, server.request);
+    expect(server.offsets).toEqual([24]);
+    expect(fs.readFileSync(destination)).toEqual(body);
+  });
+
+  it("keeps the checkpoint when cancelled while the prefix is being hashed", async () => {
+    const destination = newDestination();
+    const checkpoint = resumeCheckpointPath(destination);
+    fs.writeFileSync(checkpoint, body.subarray(0, 8));
+    const controller = new AbortController();
+    const request = vi.fn<UrlRequest>();
+    const open = fs.promises.open.bind(fs.promises);
+    vi.spyOn(fs.promises, "open").mockImplementation(async (...args: Parameters<typeof fs.promises.open>) => {
+      controller.abort();
+      return open(...args);
+    });
+
+    await expect(resumable(destination, request, { signal: controller.signal })).rejects.toThrow("Example download cancelled.");
+    expect(request).not.toHaveBeenCalled();
+    expect(fs.readFileSync(checkpoint)).toEqual(body.subarray(0, 8));
+    expect(partialsOf(destination)).toEqual([]);
+  });
+
+  it.each([
+    {
+      name: "the checkpoint cannot be claimed because the disk is full",
+      fail: () => vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })),
+    },
+    {
+      name: "the checkpoint cannot be read",
+      fail: () => vi.spyOn(fs.promises, "open").mockRejectedValueOnce(Object.assign(new Error("EIO: i/o error"), { code: "EIO" })),
+    },
+  ])("discards the checkpoint and restarts from zero when $name", async ({ fail }) => {
+    const destination = newDestination();
+    const checkpoint = resumeCheckpointPath(destination);
+    fs.writeFileSync(checkpoint, body.subarray(0, 32));
+    fail();
+
+    const server = rangeServer();
+    await resumable(destination, server.request);
+
+    expect(server.offsets).toEqual([undefined]);
+    expect(fs.readFileSync(destination)).toEqual(body);
+    expect(fs.existsSync(checkpoint)).toBe(false);
+    expect(partialsOf(destination)).toEqual([]);
+  });
+
+  it("restarts from zero and drops a checkpoint whose bytes are wrong", async () => {
+    const destination = newDestination();
+    const checkpoint = resumeCheckpointPath(destination);
+    fs.writeFileSync(checkpoint, Buffer.alloc(16, 0xff));
+
+    const server = rangeServer();
+    await resumable(destination, server.request);
+
+    expect(server.offsets).toEqual([16, undefined]);
+    expect(fs.readFileSync(destination)).toEqual(body);
+    expect(fs.existsSync(checkpoint)).toBe(false);
+  });
+
+  it("never treats the Xet downloader's leftover .download file as a resume prefix", async () => {
+    const destination = newDestination();
+    const xetLeftover = `${destination}.download`;
+    expect(resumeCheckpointPath(destination)).not.toBe(xetLeftover);
+    fs.writeFileSync(xetLeftover, Buffer.alloc(16, 0xaa));
+
+    const server = rangeServer();
+    await resumable(destination, server.request, { legacyPartialPaths: [xetLeftover] });
+
+    expect(server.offsets).toEqual([undefined]);
+    expect(fs.readFileSync(destination)).toEqual(body);
+    expect(fs.existsSync(xetLeftover)).toBe(false);
   });
 });
 

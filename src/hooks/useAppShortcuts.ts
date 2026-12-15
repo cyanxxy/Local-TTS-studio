@@ -40,8 +40,10 @@ export function useAppShortcuts(options: UseAppShortcutsOptions): void {
 
     // By physical key as well: on AZERTY layouts the unshifted digit row
     // types "&" and "é", so Ctrl+1 never reports a key of "1". Only unshifted,
-    // so Ctrl+Shift+1 ("!") stays free as it was.
-    const byCode = !event.shiftKey;
+    // so Ctrl+Shift+1 ("!") stays free as it was. Only when the key types a
+    // character, too: with NumLock off Numpad1/Numpad2 report "End" and
+    // "ArrowDown", and Ctrl+End or Ctrl+Down must not switch pages.
+    const byCode = !event.shiftKey && [...event.key].length === 1;
     const page = event.key === "1" || (byCode && (event.code === "Digit1" || event.code === "Numpad1"))
       ? "studio"
       : event.key === "2" || (byCode && (event.code === "Digit2" || event.code === "Numpad2"))

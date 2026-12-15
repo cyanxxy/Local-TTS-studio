@@ -222,6 +222,14 @@ export function registerReaderLibraryIpc(
     acknowledge();
   });
 
+  ipc.handle("reader-library:get-audio-usage", () => {
+    return getReaderLibraryWorker().request("getAudioUsage");
+  });
+
+  ipc.handle("reader-library:clear-audio", () => {
+    return getReaderLibraryWorker().request("clearAudio");
+  });
+
   ipc.handle("reader-library:get-audio-signature", (_event, request) => {
     if (!isRecord(request)) throw new TypeError("Invalid Reader audio signature request.");
     return getReaderLibraryWorker().request("getAudioSignature", [request.documentId, request.sectionId]);

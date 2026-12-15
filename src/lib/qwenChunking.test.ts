@@ -101,6 +101,21 @@ describe("buildQwen3TextUnits", () => {
     expect(units.length).toBe(11);
   });
 
+  it("groups long numbers at the same commas as the bridge, with exact source offsets", () => {
+    const text = "Please read the numbers 3124589371, 9856314702, 3086731459, 7652094761, and 1342678956.";
+    const plan = buildQwen3RequestPlan(text);
+    expect(plan.units.map(unit => unit.text)).toEqual([
+      "Please read the numbers 3124589371, 9856314702,", " 3086731459, 7652094761,", " and 1342678956.",
+    ]);
+    for (const unit of plan.units) expect(text.slice(unit.start, unit.end)).toBe(unit.text);
+    expect(plan.sections[0].unitEnd).toBe(3);
+  });
+
+  it("keeps the final stop with a number that fills the unit", () => {
+    const text = "1".repeat(25) + ".";
+    expect(unitTexts(text)).toEqual([text]);
+  });
+
   it("does not treat punctuation inside numbers as a boundary", () => {
     // Mirrors the Rust test: with a 200 budget the sentence ends at its full
     // stop, never at the decimal point, thousands separator, or clock colon.
@@ -233,9 +248,9 @@ describe("prepareQwen3SpeechText", () => {
     "computation.",
   ].join("\n");
 
-  it("ends heading lines and joins hard-wrapped prose", () => {
+  it("keeps heading breaks for the bridge to end and joins hard-wrapped prose", () => {
     expect(prepareQwen3SpeechText(pdfHead)).toBe(
-      "2/3/22, 9:31 PM        The Bitter Lesson.The Bitter Lesson.Rich Sutton.March 13, 2019.\n"
+      "2/3/22, 9:31 PM        The Bitter Lesson\nThe Bitter Lesson\nRich Sutton\nMarch 13, 2019\n\n"
       + "The biggest lesson that can be read from 70 years of AI research is that general methods that leverage "
       + "computation are ultimately the most effective, and by a large margin. The ultimate reason for this is "
       + "Moore's law, or rather its generalization of continued exponentially falling cost per unit of "
@@ -253,7 +268,12 @@ describe("prepareQwen3SpeechText", () => {
 
   it("no longer ends the opening unit mid-sentence", () => {
     const [first] = buildQwen3RequestPlan(pdfHead).units;
-    expect(first.text.trimEnd()).toMatch(/[.,]$/);
+    // It ends at the heading block's line break, which the bridge speaks as a stop.
+    expect(first.text).toMatch(/2019\n+$/);
+  });
+
+  it("never joins two numbered lines into a decimal", () => {
+    expect(prepareQwen3SpeechText("Chapter 1\n2 Background")).toBe("Chapter 1\n2 Background");
   });
 
   it("leaves punctuated lines, paragraph breaks and CJK lines alone", () => {

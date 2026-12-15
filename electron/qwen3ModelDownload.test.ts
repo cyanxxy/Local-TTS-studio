@@ -142,6 +142,21 @@ describe("safe progress and Hub URLs", () => {
 });
 
 describe("downloadQwen3Model", () => {
+  it("uses Hub lfs.sha256 to reject same-length corrupted weights", async () => {
+    const dir = makeTempDir();
+    const hub = fakeHubRequest();
+    const request: UrlRequest = async url => {
+      if (url.includes("/api/")) return fakeResponse(JSON.stringify({
+        siblings: [...FILES].map(([rfilename, data]) => ({
+          rfilename, size: data.length, lfs: { size: data.length, sha256: digest(data) },
+        })),
+      }));
+      return url.endsWith("model.safetensors") ? fakeResponse("corrupt") : hub(url);
+    };
+    await expect(downloadQwen3Model(PROFILE, dir, () => {}, request)).rejects.toThrow(/digest mismatch/);
+    expect(fs.existsSync(path.join(dir, QWEN3_MODEL_MANIFEST))).toBe(false);
+  });
+
   it("adopts an existing structurally valid legacy cache directory", async () => {
     const root = makeTempDir();
     const legacyDir = path.join(root, "example");
@@ -164,6 +179,24 @@ describe("downloadQwen3Model", () => {
     await expect(adoptLegacyQwen3ModelDir(PROFILE, revisionDir, legacyDir)).resolves.toBe(revisionDir);
     expect(fs.existsSync(legacyDir)).toBe(true);
     expect(fs.existsSync(revisionDir)).toBe(false);
+  });
+
+  it("recovers a pre-revision interrupted weight on the next managed download", async () => {
+    const root = makeTempDir();
+    const legacy = path.join(root, "example");
+    const managed = path.join(root, `example-${REVISION.slice(0, 12)}`);
+    fs.mkdirSync(legacy);
+    fs.writeFileSync(path.join(legacy, "model.safetensors.download"), "wei");
+    const hub = fakeHubRequest();
+    const starts: Array<number | undefined> = [];
+    const result = await downloadQwen3Model(PROFILE, managed, () => {}, async (url, signal, start) => {
+      if (!url.endsWith("model.safetensors")) return hub(url, signal);
+      starts.push(start);
+      return fakeResponse("ghts", { statusCode: 206, headers: { "content-range": "bytes 3-6/7" } });
+    });
+    expect(result.readiness).toBe("verified");
+    expect(starts).toEqual([3]);
+    expect(fs.readdirSync(legacy)).toEqual([]);
   });
 
   it("downloads the pinned revision's files and writes a verified manifest last", async () => {
@@ -430,6 +463,42 @@ describe("download progress", () => {
 
 describe("download stream integrity", () => {
   const url = "https://huggingface.co/x/resolve/revision/model.safetensors";
+
+  it("resumes a dropped pinned weight and verifies the combined bytes", async () => {
+    const destination = path.join(makeTempDir(), "model.safetensors");
+    const pin = { sizeBytes: 7, sha256: digest(Buffer.from("weights")) };
+    const seen: Array<number | undefined> = [];
+    const request: UrlRequest = async (_url, _signal, start) => {
+      seen.push(start);
+      return start === 3
+        ? fakeResponse("ghts", { statusCode: 206, headers: { "content-range": "bytes 3-6/7" } })
+        : fakeResponse("wei", { headers: { "content-length": "7" } });
+    };
+    await expect(downloadHuggingFaceFile(url, destination, () => {}, request, pin)).rejects.toThrow(/incomplete/);
+    expect(fs.existsSync(destination)).toBe(false);
+    await downloadHuggingFaceFile(url, destination, () => {}, request, pin);
+    expect(seen).toEqual([undefined, 3]);
+    expect(fs.readFileSync(destination, "utf8")).toBe("weights");
+    expect(fs.readdirSync(path.dirname(destination))).toEqual(["model.safetensors"]);
+  });
+
+  it.each(["wrong prefix", "incorrect range", "ignored range"])("recovers from %s without publishing unverified bytes", async issue => {
+    const destination = path.join(makeTempDir(), "model.safetensors");
+    fs.writeFileSync(destination + ".resume", issue === "wrong prefix" ? "bad" : "wei");
+    const pin = { sizeBytes: 7, sha256: digest(Buffer.from("weights")) };
+    const starts: Array<number | undefined> = [];
+    const request: UrlRequest = async (_url, _signal, start) => {
+      starts.push(start);
+      if (start === undefined || issue === "ignored range") return fakeResponse("weights");
+      return fakeResponse("ghts", { statusCode: 206, headers: {
+        "content-range": issue === "incorrect range" ? "bytes 1-4/7" : "bytes 3-6/7",
+      } });
+    };
+    await downloadHuggingFaceFile(url, destination, () => {}, request, pin);
+    expect(starts[0]).toBe(3);
+    expect(fs.readFileSync(destination, "utf8")).toBe("weights");
+    expect(fs.readdirSync(path.dirname(destination))).toEqual(["model.safetensors"]);
+  });
 
   it("removes temporary files after truncated or digest-mismatched bodies", async () => {
     const destination = path.join(makeTempDir(), "model.safetensors");

@@ -10,7 +10,7 @@
 import type { IncomingMessage } from "http";
 import { request as httpsRequest } from "https";
 
-export type UrlRequest = (url: string, signal?: AbortSignal) => Promise<IncomingMessage>;
+export type UrlRequest = (url: string, signal?: AbortSignal, rangeStart?: number) => Promise<IncomingMessage>;
 
 const REQUEST_IDLE_TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 8;
@@ -33,7 +33,7 @@ function requestCancelledError(): Error {
   return new Error("Hugging Face request cancelled.");
 }
 
-export function requestUrl(url: string, signal?: AbortSignal, redirectCount = 0): Promise<IncomingMessage> {
+export function requestUrl(url: string, signal?: AbortSignal, rangeStart?: number, redirectCount = 0): Promise<IncomingMessage> {
   if (redirectCount > MAX_REDIRECTS) return Promise.reject(new Error(`Too many redirects while downloading ${url}`));
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -50,14 +50,14 @@ export function requestUrl(url: string, signal?: AbortSignal, redirectCount = 0)
       return;
     }
     const request = httpsRequest(parsed, {
-      headers: { "User-Agent": "Open-TTS/1.0" },
+      headers: { "User-Agent": "Open-TTS/1.0", ...(rangeStart ? { Range: `bytes=${rangeStart}-` } : {}) },
       timeout: REQUEST_IDLE_TIMEOUT_MS,
     }, (response) => {
       signal?.removeEventListener("abort", abortRequest);
       const location = response.headers.location;
       if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && location) {
         response.resume();
-        void requestUrl(new URL(location, url).toString(), signal, redirectCount + 1).then(resolve, reject);
+        void requestUrl(new URL(location, url).toString(), signal, rangeStart, redirectCount + 1).then(resolve, reject);
         return;
       }
       resolve(response);
