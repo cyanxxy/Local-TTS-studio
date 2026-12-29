@@ -172,8 +172,7 @@ function storedBytes(value: unknown): Uint8Array | null {
 }
 
 /**
- * Persisted catalog of user voices in IndexedDB, which both the web app and
- * the Electron renderer provide. Metadata, audio and the preview cache live in
+ * The renderer stores user voices in IndexedDB. Metadata, audio and the preview cache live in
  * separate object stores so listing voices never loads audio.
  */
 export function createVoiceLibraryStore(options: VoiceLibraryStoreOptions = {}): VoiceLibraryStore {
@@ -192,7 +191,7 @@ export function createVoiceLibraryStore(options: VoiceLibraryStoreOptions = {}):
       name: databaseName,
       migrations: VOICE_LIBRARY_MIGRATIONS,
       blockedMessage: "The voice library upgrade is blocked by another open tab. Close the other tab and try again.",
-      unsupportedMessage: "This browser does not provide IndexedDB, so the voice library cannot persist.",
+      unsupportedMessage: "The voice library cannot save changes because IndexedDB is unavailable.",
       newerVersionMessage: "The voice library was saved by a newer version of Open TTS. Update Open TTS to use it.",
     });
   }

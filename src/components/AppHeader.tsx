@@ -11,13 +11,12 @@ export interface AppPageTab {
 interface PageTabsProps {
   tabs: readonly AppPageTab[];
   activePage: AppPage;
-  routeBasePath: string;
   compact: boolean;
   onNavigate: (page: AppPage) => void;
 }
 
 /** Page navigation. One pill travels between the tabs instead of blinking out of one and into the next. */
-export function PageTabs({ tabs, activePage, routeBasePath, compact, onNavigate }: PageTabsProps) {
+export function PageTabs({ tabs, activePage, compact, onNavigate }: PageTabsProps) {
   // Tab widths follow their labels and the row reflows between grid and inline
   // layouts, so the travelling pill is measured rather than computed from an
   // index. `animate` stays false until the first measurement lands, otherwise
@@ -65,7 +64,7 @@ export function PageTabs({ tabs, activePage, routeBasePath, compact, onNavigate 
       {tabs.map((tab) => (
         <a
           key={tab.key}
-          href={getPagePath(tab.key, routeBasePath)}
+          href={getPagePath(tab.key)}
           data-page-tab={tab.key}
           aria-current={activePage === tab.key ? "page" : undefined}
           onClick={(event) => {

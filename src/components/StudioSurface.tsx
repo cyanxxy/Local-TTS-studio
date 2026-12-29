@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { AudioLines, MessagesSquare } from "lucide-react";
 import { useGenerationHistory } from "../hooks/useGenerationHistory";
 import { useStudioHistory } from "../hooks/useStudioHistory";
 import { useStudioTakes } from "../hooks/useStudioTakes";
 import type { GenerationHistoryEntry } from "../lib/history/generationHistory";
-import { getEngine } from "../models/registry";
+import { getEngine, WORKER_ENGINE_IDS } from "../models/registry";
 import { useSynthesisSession } from "../shared/synthesisSessionContext";
 import { AudioPlayer } from "./AudioPlayer";
 import { Controls } from "./Controls";
@@ -25,15 +25,9 @@ import { renderSurfaceEngineSettings } from "./surfaceEngineSettings";
 export function StudioSurface() {
   const session = useSynthesisSession();
   const { creator, creatorEngineSupport, documents, engines, environment, player, studio } = session;
-  const { browserSupport } = environment;
   const { states: browserStates } = engines.browser;
-  const { kokoro: kokoroState, supertonic: supertonicState } = browserStates;
   const usesDesktopModel = studio.desktopModel !== null;
   const runtime = studio.runtime;
-  const downloadStates = useMemo(() => ({
-    ...browserStates,
-    ...(studio.desktopModel === "supertonic3" ? { supertonic3: engines.runtimes.supertonic3.modelState } : {}),
-  }), [browserStates, engines.runtimes.supertonic3.modelState, studio.desktopModel]);
   const hasAudio = player.state.totalDuration > 0;
   const { changeText, text: script } = studio;
   // Tags go at the end; the user moves them where they belong.
@@ -53,7 +47,9 @@ export function StudioSurface() {
 
   return (
     <>
-      <DownloadProgress states={downloadStates} />
+      {WORKER_ENGINE_IDS.some((id) => id === studio.engineId) && (
+        <DownloadProgress states={{ [studio.engineId]: runtime.modelState }} />
+      )}
 
       <div role="group" aria-label="Studio mode" className="mt-6 flex w-fit gap-1 rounded-full bg-text-primary/[0.06] p-1">
         {([
@@ -108,10 +104,8 @@ export function StudioSurface() {
               activeModel={engines.activeModel}
               onModelChange={studio.changeModel}
               desktopModelOptions={engines.desktopModelOptions.studio}
-              kokoroState={kokoroState}
-              supertonicState={supertonicState}
               modelStates={browserStates}
-              visibleModels={browserSupport.supportedModels}
+              visibleModels={environment.supportedModels}
               unavailableModels={engines.unavailableModels}
             />
 

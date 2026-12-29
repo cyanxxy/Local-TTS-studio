@@ -40,6 +40,8 @@ vi.mock("electron", () => ({
   BrowserWindow: class {
     static fromWebContents = () => null;
     static getAllWindows = () => [];
+    webContents = { on: vi.fn() };
+    on = vi.fn();
     once = vi.fn();
     loadURL = () => Promise.resolve();
   },

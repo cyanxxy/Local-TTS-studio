@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MIN_TEXT_LENGTH } from "../constants";
-import type { LocalBrowserSupport } from "../lib/browserSupport";
 import { ensureChatterboxReference } from "../lib/chatterboxClips";
 import { CHATTERBOX_DEFAULT_REFERENCE_ID } from "../lib/chatterboxProtocol";
 import { hasMinimumSynthesisText } from "../lib/textValidation";
@@ -12,7 +11,7 @@ import type { ChunkPauseKind, GenerationStats, GenerationTuningSettings, ModelSt
 import type { UseAudioPlayerReturn } from "./useAudioPlayer";
 import { useGenerationControl } from "./useGenerationControl";
 import { useModelCacheControls } from "./useModelCacheControls";
-import { useModelLoader, type UseModelLoaderReturn } from "./useModelLoader";
+import type { UseModelLoaderReturn } from "./useModelLoader";
 import { useSynthesisQueue, type UseSynthesisQueueReturn } from "./useSynthesisQueue";
 import { useTTS } from "./useTTS";
 import { streamWorkerGeneration, workerGenerateRequest } from "./workerGeneration";
@@ -20,13 +19,8 @@ import { streamWorkerGeneration, workerGenerateRequest } from "./workerGeneratio
 interface Options {
   /** The browser engine Studio and the Reader share. */
   activeModel: BrowserEngineId;
-  /** A visible surface runs the browser engine. */
-  active: boolean;
-  /** Some surface selects the browser engine, visible or not. */
-  retain: boolean;
-  browserSupport: LocalBrowserSupport;
-  preferredVoices?: Partial<Record<BrowserEngineId, string>>;
-  debugProfiling?: boolean;
+  loader: UseModelLoaderReturn;
+  supportedModels: readonly BrowserEngineId[];
   /** What the surface generation speaks. */
   text: string;
   /** Each engine's chosen voice; the surface generation speaks with the active one's. */
@@ -69,7 +63,7 @@ const IDLE_STATS: GenerationStats = {
 const noop = () => undefined;
 
 /**
- * The browser engines (Kokoro, Supertonic 2, Kitten, Paradee, Piper) as engine
+ * The browser engines (Kokoro, Kitten, Paradee, Piper, Chatterbox) as engine
  * runtimes. They share one surface generation path (the worker pool, `useTTS`
  * and `useGenerationControl`), which drives whichever is `activeModel`; every
  * other engine's surface fields are idle and its controls do nothing. Any
@@ -78,11 +72,8 @@ const noop = () => undefined;
  */
 export function useBrowserEngineRuntimes({
   activeModel,
-  active,
-  retain,
-  browserSupport,
-  preferredVoices,
-  debugProfiling,
+  loader,
+  supportedModels,
   text,
   savedVoices,
   generationSettings,
@@ -91,13 +82,6 @@ export function useBrowserEngineRuntimes({
   retakeText,
   setShowPlayer,
 }: Options): UseBrowserEngineRuntimesReturn {
-  const loader = useModelLoader(activeModel, {
-    active,
-    retain,
-    preferredVoices,
-    debugProfiling,
-    supportedModels: browserSupport.supportedModels,
-  });
   const { acquireWorker, getWorker, hardRestartModel, loadModel, reloadModel, states, voices } = loader;
 
   const { endStream, scheduleChunk } = player;
@@ -142,9 +126,8 @@ export function useBrowserEngineRuntimes({
   const voice = voicesInUse[activeModel];
 
   const activeState = states[activeModel];
-  const activeSupported = browserSupport.supportedModels.includes(activeModel);
-  const readyToGenerate = browserSupport.isSupported
-    && activeSupported
+  const activeSupported = supportedModels.includes(activeModel);
+  const readyToGenerate = activeSupported
     && hasMinimumSynthesisText(text, MIN_TEXT_LENGTH)
     && activeState.ready;
 
@@ -177,14 +160,12 @@ export function useBrowserEngineRuntimes({
 
   // Only the active engine's queue ever meets the surface generation.
   const kokoroQueue = useSynthesisQueue(activeModel === "kokoro" && isGenerationBusy);
-  const supertonicQueue = useSynthesisQueue(activeModel === "supertonic" && isGenerationBusy);
   const kittenQueue = useSynthesisQueue(activeModel === "kitten" && isGenerationBusy);
   const paradeeQueue = useSynthesisQueue(activeModel === "paradee" && isGenerationBusy);
   const piperQueue = useSynthesisQueue(activeModel === "piper" && isGenerationBusy);
   const chatterboxQueue = useSynthesisQueue(activeModel === "chatterbox" && isGenerationBusy);
   const queues: { readonly [Id in BrowserEngineId]: UseSynthesisQueueReturn } = {
     kokoro: kokoroQueue,
-    supertonic: supertonicQueue,
     kitten: kittenQueue,
     paradee: paradeeQueue,
     piper: piperQueue,
@@ -326,7 +307,6 @@ export function useBrowserEngineRuntimes({
   })(), request.signal), [acquireWorker, getWorker, hardRestartModel]);
 
   const kokoroQueueInstance = kokoroQueue.queue;
-  const supertonicQueueInstance = supertonicQueue.queue;
   const kittenQueueInstance = kittenQueue.queue;
   const paradeeQueueInstance = paradeeQueue.queue;
   const piperQueueInstance = piperQueue.queue;
@@ -334,7 +314,6 @@ export function useBrowserEngineRuntimes({
   const synthesizers = useMemo(() => {
     const queueInstances: { readonly [Id in BrowserEngineId]: SynthesisQueue<SynthesisChunk> } = {
       kokoro: kokoroQueueInstance,
-      supertonic: supertonicQueueInstance,
       kitten: kittenQueueInstance,
       paradee: paradeeQueueInstance,
       piper: piperQueueInstance,
@@ -355,7 +334,6 @@ export function useBrowserEngineRuntimes({
     kokoroQueueInstance,
     paradeeQueueInstance,
     piperQueueInstance,
-    supertonicQueueInstance,
     synthesizeWith,
   ]);
 

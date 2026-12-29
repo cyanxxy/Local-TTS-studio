@@ -49,7 +49,7 @@ const CREATOR_STATE_VERSION = 2;
 export const QUICK_RULES_DICTIONARY_ID = "quick-rules";
 
 export const DEFAULT_TEXT =
-  "This text-to-speech system runs entirely in your browser, providing fast and private operation without sending any data to external servers.";
+  "Open TTS turns text into speech on your computer. Choose a voice, then press Generate to hear this sample.";
 
 /** The desktop engine each surface selected in place of the browser model, or null for the browser model. */
 export type SurfaceDesktopModels = Record<EngineSurface, DesktopInlineEngineId | null>;

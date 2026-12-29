@@ -13,28 +13,28 @@ describe("useAppRouting", () => {
     window.history.replaceState(null, "", initialUrl);
   });
 
-  it("canonicalizes unsupported desktop routes on web without dropping search or hash", () => {
+  it("canonicalizes unprefixed routes without dropping search or hash", () => {
     window.history.replaceState(null, "", "/neutts?profile=1#bench");
 
-    const { result } = renderHook(() => useAppRouting(false));
+    const { result } = renderHook(() => useAppRouting());
 
     expect(result.current.activePage).toBe("studio");
-    expect(window.location.pathname).toBe("/studio");
+    expect(window.location.pathname).toBe("/desktop/studio");
     expect(window.location.search).toBe("?profile=1");
     expect(window.location.hash).toBe("#bench");
   });
 
   it("preserves search and hash during in-app navigation", () => {
-    window.history.replaceState(null, "", "/reader?profile=1#bench");
+    window.history.replaceState(null, "", "/desktop/reader?profile=1#bench");
 
-    const { result } = renderHook(() => useAppRouting(false));
+    const { result } = renderHook(() => useAppRouting());
 
     act(() => {
       result.current.navigateToPage("studio");
     });
 
     expect(result.current.activePage).toBe("studio");
-    expect(window.location.pathname).toBe("/studio");
+    expect(window.location.pathname).toBe("/desktop/studio");
     expect(window.location.search).toBe("?profile=1");
     expect(window.location.hash).toBe("#bench");
   });
@@ -42,7 +42,7 @@ describe("useAppRouting", () => {
   it("uses a desktop route base without dropping search or hash", () => {
     window.history.replaceState(null, "", "/desktop/qwen3?profile=1#bench");
 
-    const { result } = renderHook(() => useAppRouting(true, "/desktop"));
+    const { result } = renderHook(() => useAppRouting());
 
     expect(result.current.activePage).toBe("qwen3");
 
@@ -57,15 +57,15 @@ describe("useAppRouting", () => {
   });
 
   it("lets the page being left act before the browser's Back takes the app off it", () => {
-    window.history.replaceState(null, "", "/studio");
-    window.history.pushState(null, "", "/reader");
+    window.history.replaceState(null, "", "/desktop/studio");
+    window.history.pushState(null, "", "/desktop/reader");
     let pageWhenLeaving: string | null = null;
     const onHistoryLeave = vi.fn(() => { pageWhenLeaving = result.current.activePage; });
-    const { result } = renderHook(() => useAppRouting(false, "", onHistoryLeave));
+    const { result } = renderHook(() => useAppRouting(onHistoryLeave));
     expect(result.current.activePage).toBe("reader");
 
     act(() => {
-      window.history.replaceState(null, "", "/studio");
+      window.history.replaceState(null, "", "/desktop/studio");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 

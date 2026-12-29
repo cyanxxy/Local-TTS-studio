@@ -4,9 +4,9 @@ import type { AudioSignatureTuning, LegacyAudioSignatureParts } from "../lib/rea
 
 /**
  * Engine descriptors are metadata plus pure functions. They must stay safe for
- * the web bundle: no imports from `electron/`, no worker modules, and no React.
- * Runtimes (workers, IPC, the Rust bridge) are wired up by hooks and the app
- * entries; a descriptor only says what an engine is and what it honours.
+ * the renderer: no imports from `electron/`, no worker modules, and no React.
+ * Runtimes (workers, IPC, the Rust bridge) are wired up by hooks in the
+ * renderer; a descriptor only says what an engine is and what it honours.
  */
 
 /** The two synthesis surfaces that host an inline engine. */
@@ -14,14 +14,12 @@ export type EngineSurface = "studio" | "reader";
 
 /**
  * How an engine's audio reaches the renderer.
- * - `browser-worker`: a module worker every build ships (Kokoro, Supertonic 2).
- * - `renderer-worker`: a renderer worker only the desktop entry injects.
+ * - `browser-worker`: a module worker in the shared model pool.
+ * - `renderer-worker`: a dedicated renderer worker (Supertonic 3).
  * - `native-worker`: an Electron utility process reached over IPC.
  * - `rust-bridge`: the loopback Rust WebSocket bridge.
  */
 export type EngineRuntimeKind = "browser-worker" | "renderer-worker" | "native-worker" | "rust-bridge";
-
-export type EngineTarget = "web" | "desktop";
 
 /**
  * Which model list a surface offers the engine in: the shared browser list
@@ -159,7 +157,6 @@ export interface EngineDescriptor<Settings = unknown, Live = Settings> {
   /** Parameter count shown in pickers, e.g. "82M". */
   readonly params: string;
   readonly runtime: EngineRuntimeKind;
-  readonly targets: readonly EngineTarget[];
   readonly picker: EnginePicker | null;
   /** Short tag rendered beside desktop picker rows, e.g. "Local". */
   readonly badge?: string;

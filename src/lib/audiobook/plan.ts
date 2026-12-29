@@ -4,7 +4,6 @@ import {
   type ReaderDocumentRecord,
   type ReaderSection,
 } from "../readerDocument";
-import { estimateSpeechBytes } from "../readerRender";
 
 /** What to turn into an audiobook: the whole book, or one chapter of it. */
 export type AudiobookScope = { kind: "book" } | { kind: "chapter"; chapterId: string };
@@ -82,11 +81,6 @@ export function plannedSections(
 /** About how long the finished audio will be, from the text alone. */
 export function estimateAudiobookSeconds(plan: Pick<AudiobookPlan, "characters">): number {
   return plan.characters / SPEECH_CHARACTERS_PER_SECOND;
-}
-
-/** About how much PCM the plan's audio is, for deciding whether it fits at once. */
-export function estimateAudiobookPcmBytes(plan: Pick<AudiobookPlan, "characters">, sampleRate = 24_000): number {
-  return estimateSpeechBytes(plan.characters, sampleRate);
 }
 
 /** "8 h 12 min", "42 min", "under a minute". */

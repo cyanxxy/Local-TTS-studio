@@ -345,7 +345,7 @@ export function createGenerationHistoryStore(options: GenerationHistoryStoreOpti
       name: databaseName,
       migrations: GENERATION_HISTORY_MIGRATIONS,
       blockedMessage: "The generation history upgrade is blocked by another open tab. Close the other tab and try again.",
-      unsupportedMessage: "This browser does not provide IndexedDB, so generation history cannot persist.",
+      unsupportedMessage: "Generation history cannot save changes because IndexedDB is unavailable.",
       newerVersionMessage: "Generation history was saved by a newer version of Open TTS. Update Open TTS to use it.",
     });
   }

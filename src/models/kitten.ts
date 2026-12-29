@@ -73,7 +73,6 @@ export const kittenEngine = {
   label: "Kitten TTS 2",
   params: KITTEN_PARAMS,
   runtime: "browser-worker",
-  targets: ["web", "desktop"],
   picker: "browser",
   capabilities,
   credits: KITTEN_MODELS.map((model, index) => ({

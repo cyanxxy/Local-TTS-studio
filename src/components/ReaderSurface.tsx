@@ -28,9 +28,7 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
   const session = useSynthesisSession();
   const { documents, engines, environment, player, reader, routing } = session;
   const { library, runtime, session: readerSession } = reader;
-  const { browserSupport } = environment;
   const { states: browserStates } = engines.browser;
-  const { kokoro: kokoroState, supertonic: supertonicState } = browserStates;
   const readerEngine = getEngine(reader.engineId);
   // The session object is rebuilt on every playback tick, so the settings
   // control is memoised on the fields it actually reads. A fresh node each
@@ -41,7 +39,7 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
     audio8Voice, changeAudio8Voice, audio8Settings, changeAudio8Sampling, audio8,
     supertonic3Voice, supertonic3Language, changeSupertonic3Voice, changeSupertonic3Language,
     supertonic3Seed, changeSupertonic3Seed, activeModel, chatterbox, changeChatterbox,
-    currentModelState, supertonicLanguage, changeSupertonicLanguage,
+    currentModelState,
   } = engines;
   const desktopModelSettings = useMemo(
     () => renderSurfaceEngineSettings(session, desktopModel),
@@ -52,7 +50,7 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
       audio8.cacheInfo, audio8.cacheBusy, audio8.cacheStatus, audio8.clearCache,
       supertonic3Voice, supertonic3Language, changeSupertonic3Voice, changeSupertonic3Language,
       supertonic3Seed, changeSupertonic3Seed, activeModel, chatterbox, changeChatterbox,
-      currentModelState, supertonicLanguage, changeSupertonicLanguage,
+      currentModelState,
     ],
   );
   useReaderMediaSession({
@@ -76,7 +74,6 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
           onEditStart={readerSession.startSectionEdit}
           onEditEnd={readerSession.endSectionEdit}
           onImportDocument={documents.importDocument}
-          onImportFile={documents.importReaderFile}
           onImportUrl={documents.importReaderUrl}
           isImportingDocument={documents.isImporting}
           documents={library.documents}
@@ -121,10 +118,10 @@ export function ReaderSurface({ immersive, onImmersiveChange }: ReaderSurfacePro
             ? surfaceEngineVoiceLabel(reader.desktopModel, engines.surfaceEngineSettings)
             : undefined}
           desktopModelSettings={desktopModelSettings}
-          kokoroState={kokoroState}
-          supertonicState={supertonicState}
           modelStates={browserStates}
-          visibleModels={browserSupport.supportedModels}
+          supertonic3Language={engines.supertonic3Language}
+          runtimeBackend={runtime.modelState.backend}
+          visibleModels={environment.supportedModels}
           unavailableModels={engines.unavailableModels}
           kokoroVoices={engines.kokoroVoices}
           voice={engines.voice}

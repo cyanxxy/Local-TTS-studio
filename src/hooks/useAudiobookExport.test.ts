@@ -125,6 +125,27 @@ describe("useAudiobookExport", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for disk completion and reuses chapters after cancellation and a failed save", async () => {
+    const { result, save, renderSection } = setup();
+    let cancel!: () => void;
+    save.mockImplementationOnce(() => new Promise((resolve) => { cancel = () => resolve("cancelled"); }))
+      .mockRejectedValueOnce(new Error("Disk full"))
+      .mockResolvedValueOnce("completed");
+    const start = () => act(() => result.current.start({ kind: "book" }, "mp3"));
+    start();
+    await waitFor(() => expect(result.current.state.status).toBe("saving"));
+    expect(result.current.state.result).toBeNull();
+    renderSection.mockClear();
+    await act(async () => cancel());
+    expect(result.current.state.status).toBe("idle");
+    start();
+    await waitFor(() => expect(result.current.state.error).toBe("Disk full"));
+    start();
+    await waitFor(() => expect(result.current.state.status).toBe("done"));
+    expect(renderSection).not.toHaveBeenCalled();
+    expect(result.current.state.result?.reusedChapters).toBe(2);
+  });
+
   it("keeps finished chapters when a later one fails and reuses them on retry", async () => {
     const { result, encode, renderSection } = setup();
     const lastSectionIndex = sections.length - 1;

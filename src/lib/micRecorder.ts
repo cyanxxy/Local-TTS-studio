@@ -172,7 +172,7 @@ export function toMicRecorderError(error: unknown): MicRecorderError {
   switch (name) {
     case "NotAllowedError":
     case "SecurityError":
-      return new MicRecorderError("permission-denied", "Microphone access was denied. Allow it in your browser or system settings and try again.", { cause: error });
+      return new MicRecorderError("permission-denied", "Microphone access was denied. Allow Open TTS to use the microphone in system settings and try again.", { cause: error });
     case "NotFoundError":
     case "OverconstrainedError":
       return new MicRecorderError("no-device", "No microphone was found. Connect one and try again.", { cause: error });
@@ -339,7 +339,7 @@ export function createMicRecorder(options: MicRecorderOptions = {}): MicRecorder
   }
 
   function startMediaRecorder(stream: MediaStream): Session {
-    if (!createMediaRecorder) throw new MicRecorderError("unsupported", "This browser cannot record audio.");
+    if (!createMediaRecorder) throw new MicRecorderError("unsupported", "Audio recording is unavailable on this device.");
     const recorder = createMediaRecorder(stream);
     const blobs: Blob[] = [];
     const startedAt = now();
@@ -479,7 +479,7 @@ export function createMicRecorder(options: MicRecorderOptions = {}): MicRecorder
     async start() {
       if (state !== "idle") throw new MicRecorderError("busy", "The recorder is already in use.");
       if (!mediaDevices?.getUserMedia) {
-        throw new MicRecorderError("unsupported", "This browser does not allow microphone recording here.");
+        throw new MicRecorderError("unsupported", "Microphone recording is unavailable.");
       }
       const startGeneration = ++generation;
       setState("starting");

@@ -1,6 +1,6 @@
+import { BROWSER_MODEL_IDLE_EVICT_MS } from "./useModelLoader";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LocalBrowserSupport } from "../lib/browserSupport";
 import { addChatterboxClipFromWav, getChatterboxClips, removeChatterboxClip } from "../lib/chatterboxClips";
 import { PlaybackClock } from "../lib/playbackClock";
 import { encodeWavPcm16 } from "../lib/wavCodec";
@@ -18,7 +18,6 @@ import { useEngineOrchestrator, type OrchestratedEngineSettings } from "./useEng
 // module workers (scripted below) and the desktop/native runtimes are faked.
 
 vi.mock("./useAudio8Runtime", () => ({ useAudio8Runtime: () => ({ id: "audio8", cancelActiveGeneration: vi.fn(), resetGeneratedAudio: vi.fn() }) }));
-vi.mock("./useSupertonic3Runtime", () => ({ useSupertonic3Runtime: () => ({ id: "supertonic3", cancelActiveGeneration: vi.fn(), resetGeneratedAudio: vi.fn() }) }));
 vi.mock("./useQwen3LocalRuntime", () => ({ useQwen3LocalRuntime: () => ({ id: "qwen3", cancelActiveGeneration: vi.fn(), resetGeneratedAudio: vi.fn() }) }));
 vi.mock("../contexts/Qwen3RuntimeContext", () => ({
   useQwen3Runtime: () => ({ available: false, profile: { mode: "customVoice" }, speaker: "Aiden" }),
@@ -27,13 +26,7 @@ vi.mock("../contexts/Qwen3RuntimeContext", () => ({
 const PLAIN_SPEECH: SpeechPipelineChoices = { dictionaries: [], normalize: false, cleanup: false };
 const TEXT = "A sentence long enough for every engine to speak aloud.";
 const TUNING = { speed: 1.1, quality: 5 };
-const SUPPORT: LocalBrowserSupport = {
-  isSupported: true,
-  isIOS: false,
-  message: null,
-  supportedModels: BROWSER_ENGINE_IDS,
-  unsupportedModelMessages: {},
-};
+const SUPPORT = BROWSER_ENGINE_IDS;
 
 const NEW_ENGINES = ["kitten", "paradee", "piper"] as const satisfies readonly BrowserEngineId[];
 type NewEngine = (typeof NEW_ENGINES)[number];
@@ -47,7 +40,6 @@ const SETUP: Record<NewEngine, { voice: string; samplingRate: number; reported: 
 
 const ENGINE_SETTINGS: OrchestratedEngineSettings = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "Female", language: "en" },
   kitten: { voice: SETUP.kitten.voice },
   paradee: { voice: SETUP.paradee.voice },
   piper: { voice: SETUP.piper.voice },
@@ -139,17 +131,16 @@ function createPlayer() {
 function renderOrchestrator(
   model: BrowserEngineId,
   engineSettings: OrchestratedEngineSettings = ENGINE_SETTINGS,
-  support: LocalBrowserSupport = SUPPORT,
+  support: readonly BrowserEngineId[] = SUPPORT,
   speech: SpeechPipelineChoices = PLAIN_SPEECH,
   text = TEXT,
 ) {
   const player = createPlayer();
   const setShowPlayer = vi.fn();
-  const view = renderHook(({ browserSupport }: { browserSupport: LocalBrowserSupport }) => useEngineOrchestrator({
+  const view = renderHook(({ supportedModels }: { supportedModels: readonly BrowserEngineId[] }) => useEngineOrchestrator({
     surface: "studio",
-    desktopRuntimesAvailable: false,
-    enableDesktopRuntimes: false,
-    browserSupport,
+    audio8Available: false,
+    supportedModels,
     debugProfiling: false,
     initialState: { model, desktopModels: { studio: null, reader: null } },
     text,
@@ -160,7 +151,7 @@ function renderOrchestrator(
     setShowPlayer,
     beforeReaderAudioChange: vi.fn(),
     onEngineChange: vi.fn(),
-  }), { initialProps: { browserSupport: support } });
+  }), { initialProps: { supportedModels: support } });
   const worker = (engine: string) => ScriptedWorker.instances.filter((instance) => instance.engine === engine).at(-1);
   return { ...view, player, setShowPlayer, worker };
 }
@@ -360,11 +351,52 @@ describe("Kitten, Paradee and Piper through the engine orchestrator", () => {
     expect(result.current.runtimes.piper.modelState).toMatchObject({ ready: true, loading: false, downloadProgress: 100, backend: "wasm" });
   });
 
+  it("shares the pool while retaining independent Studio and Reader selections", async () => {
+    const player = createPlayer();
+    const settings = { ...ENGINE_SETTINGS, supertonic3: { voice: "F2", language: "ja", seed: 7 } };
+    const { result, rerender } = renderHook(({ surface }: { surface: "studio" | "reader" }) => useEngineOrchestrator({
+      surface,
+      audio8Available: false,
+      supportedModels: SUPPORT,
+      debugProfiling: false,
+      initialState: { model: "kokoro", desktopModels: { studio: null, reader: "supertonic3" } },
+      text: TEXT,
+      speech: PLAIN_SPEECH,
+      engineSettings: settings,
+      generationSettings: TUNING,
+      player,
+      setShowPlayer: vi.fn(),
+      beforeReaderAudioChange: vi.fn(),
+      onEngineChange: vi.fn(),
+    }), { initialProps: { surface: "studio" as "studio" | "reader" } });
+    await waitFor(() => expect(result.current.runtimes.kokoro.canGenerate).toBe(true));
+    expect(ScriptedWorker.instances.map((w) => w.engine)).toEqual(["kokoro"]);
+    rerender({ surface: "reader" });
+    await waitFor(() => expect(result.current.runtimes.supertonic3.canGenerate).toBe(true));
+    const [kokoro, supertonic3] = ScriptedWorker.instances;
+    act(() => result.current.runtimes.supertonic3.handleGenerate());
+    expect(supertonic3.generations[0]).toMatchObject({ voice: "F2", language: "ja", seed: 7 });
+    act(() => supertonic3.finishLatest(44_100));
+    rerender({ surface: "studio" });
+    expect(result.current.engineIds).toEqual({ studio: "kokoro", reader: "supertonic3" });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS * 2); });
+      for (const worker of [kokoro, supertonic3]) {
+        expect(worker.loads).toHaveLength(1);
+        expect(worker.terminate).not.toHaveBeenCalled();
+      }
+      act(() => result.current.selectBrowserModel("reader", "kokoro"));
+      await act(async () => { vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS); });
+      expect(supertonic3.terminate).toHaveBeenCalledOnce();
+      expect(kokoro.terminate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe("a chosen engine the device cannot run", () => {
-    const WITHOUT_CHATTERBOX: LocalBrowserSupport = {
-      ...SUPPORT,
-      supportedModels: SUPPORT.supportedModels.filter((model) => model !== "chatterbox"),
-    };
+    const WITHOUT_CHATTERBOX = SUPPORT.filter((model) => model !== "chatterbox");
 
     it("runs the default engine instead, starts no worker for the chosen one, and keeps the choice", async () => {
       const { result, rerender, worker } = renderOrchestrator("chatterbox", ENGINE_SETTINGS, WITHOUT_CHATTERBOX);
@@ -376,7 +408,7 @@ describe("Kitten, Paradee and Piper through the engine orchestrator", () => {
       expect(worker("chatterbox")).toBeUndefined();
 
       // Once the device turns out to support it, the saved choice is what runs.
-      rerender({ browserSupport: SUPPORT });
+      rerender({ supportedModels: SUPPORT });
       expect(result.current.activeModel).toBe("chatterbox");
       await waitFor(() => expect(result.current.runtimes.chatterbox.modelState.ready).toBe(true));
       expect(worker("chatterbox")?.loads).toHaveLength(1);

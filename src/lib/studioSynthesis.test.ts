@@ -12,7 +12,6 @@ import {
 
 const settings = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "F1", language: "en" },
   audio8: { voice: "narrator" },
   supertonic3: { voice: "M1", language: "en" },
   qwen3: {

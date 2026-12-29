@@ -24,16 +24,11 @@ function desktopShellFallbackPlugin(): Plugin {
         next();
       });
     },
-    configurePreviewServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        rewriteDesktopShellRequest(req);
-        next();
-      });
-    },
   };
 }
 
 export default defineConfig({
+  appType: "mpa",
   plugins: [
     kokoroOnnxWasmAssetPlugin(rootDir),
     desktopShellFallbackPlugin(),
@@ -49,8 +44,7 @@ export default defineConfig({
     },
     warmup: {
       clientFiles: [
-        "./src/apps/web/main.tsx",
-        "./src/apps/desktop/main.tsx",
+        "./src/main.tsx",
         "./src/shared/SynthesisApp.tsx",
         "./src/hooks/useModelLoader.ts",
       ],
@@ -77,10 +71,9 @@ export default defineConfig({
       },
     },
     entries: [
-      "src/apps/web/main.tsx",
-      "src/apps/desktop/main.tsx",
+      "src/main.tsx",
       "src/workers/kokoro.worker.ts",
-      "src/workers/supertonic.worker.ts",
+      "src/workers/supertonic3.worker.ts",
       "src/workers/kitten.worker.ts",
       "src/workers/paradee.worker.ts",
       "src/workers/piper.worker.ts",
@@ -98,10 +91,11 @@ export default defineConfig({
   },
   build: {
     target: "esnext",
+    // The hidden inference benchmark runs through the dev server only.
+    copyPublicDir: false,
     chunkSizeWarningLimit: 2500,
     rolldownOptions: {
       input: {
-        web: resolve(rootDir, "index.html"),
         desktop: resolve(rootDir, "desktop.html"),
       },
     },

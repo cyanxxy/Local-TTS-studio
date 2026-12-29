@@ -84,8 +84,6 @@ export const chatterboxEngine = {
   label: "Chatterbox Turbo",
   params: CHATTERBOX_PARAMS,
   runtime: "browser-worker",
-  // WebGPU only, which the Electron build can count on far more than a web visitor.
-  targets: ["desktop"],
   picker: "browser",
   requiresWebGPU: true,
   capabilities,

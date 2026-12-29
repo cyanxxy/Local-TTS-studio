@@ -44,6 +44,7 @@ export function usePresetVoiceEngine(): PresetVoiceEngine {
       runtimes: engines.runtimes,
       library: getVoiceLibraryStore(),
       context: {
+        isEngineAvailable: engines.isEngineAvailable,
         tuning: creator.generationSettings,
         engineSettings: engines.surfaceEngineSettings,
         qwen3Profiles: qwen3.profiles,
@@ -53,8 +54,4 @@ export function usePresetVoiceEngine(): PresetVoiceEngine {
   });
 
   return { synthesize, renderKey };
-}
-
-export function usePresetSynthesize(): PresetSynthesize {
-  return usePresetVoiceEngine().synthesize;
 }

@@ -74,7 +74,6 @@ const QWEN3_LIVE: Qwen3LiveSettings = {
 
 const SURFACE_SETTINGS: SurfaceEngineSettings = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "Female", language: "en" },
   kitten: { voice: "Bella" },
   paradee: { voice: "heart" },
   piper: { voice: "en_US-kristin-medium" },
@@ -128,7 +127,7 @@ describe("engine registry", () => {
     expectTypeOf<EngineId>().toEqualTypeOf<
       "kokoro" | "supertonic" | "kitten" | "paradee" | "piper" | "chatterbox" | "audio8" | "supertonic3" | "qwen3" | "neutts"
     >();
-    expectTypeOf<BrowserEngineId>().toEqualTypeOf<"kokoro" | "supertonic" | "kitten" | "paradee" | "piper" | "chatterbox">();
+    expectTypeOf<BrowserEngineId>().toEqualTypeOf<"kokoro" | "kitten" | "paradee" | "piper" | "chatterbox">();
     expectTypeOf<DesktopInlineEngineId>().toEqualTypeOf<"audio8" | "supertonic3" | "qwen3">();
     expectTypeOf<SetupPageEngineId>().toEqualTypeOf<"qwen3" | "neutts">();
     expectTypeOf<RustBridgeEngineId>().toEqualTypeOf<"qwen3" | "neutts">();
@@ -136,7 +135,7 @@ describe("engine registry", () => {
     expectTypeOf<EngineSettings<"supertonic3">>().toEqualTypeOf<{ voice: string; language: string; seed: number | null }>();
     expectTypeOf<EngineLiveSettings<"qwen3">>().toEqualTypeOf<Qwen3LiveSettings>();
 
-    expect(BROWSER_ENGINE_IDS).toEqual(["kokoro", "supertonic", "kitten", "paradee", "piper", "chatterbox"]);
+    expect(BROWSER_ENGINE_IDS).toEqual(["kokoro", "kitten", "paradee", "piper", "chatterbox"]);
     expect(DESKTOP_INLINE_ENGINE_IDS).toEqual(["audio8", "supertonic3", "qwen3"]);
     expect(SETUP_PAGE_ENGINE_IDS).toEqual(["neutts", "qwen3"]);
   });
@@ -146,24 +145,20 @@ describe("engine registry", () => {
     expect(isEngineId("kitten")).toBe(true);
     expect(isEngineId("whisper")).toBe(false);
     expect(isEngineId(7)).toBe(false);
-    expect(isBrowserEngineId("supertonic")).toBe(true);
+    expect(isBrowserEngineId("supertonic")).toBe(false);
     expect(isBrowserEngineId("audio8")).toBe(false);
     expect(isDesktopInlineEngineId("qwen3")).toBe(true);
     expect(isDesktopInlineEngineId("neutts")).toBe(false);
     expect(isDesktopInlineEngineId(null)).toBe(false);
   });
 
-  it("keeps pickers, targets and setup pages consistent", () => {
+  it("keeps pickers and setup pages consistent", () => {
     for (const engine of ENGINE_REGISTRY) {
       if (engine.picker === "browser") {
         expect(engine.runtime, engine.id).toBe("browser-worker");
-        // WebGPU-only engines ship to the desktop build alone.
-        expect(engine.targets.length, engine.id).toBeGreaterThan(0);
       } else if (engine.picker === "desktop") {
-        expect(engine.targets, engine.id).toEqual(["desktop"]);
         expect(engine.badge?.length, engine.id).toBeGreaterThan(0);
-      } else {
-        // An engine no surface lists is only reachable from its setup page.
+      } else if (engine.id !== "supertonic") {
         expect("setupPage" in engine, engine.id).toBe(true);
       }
       if ("setupPage" in engine) {
@@ -275,7 +270,7 @@ describe("engine voices and labels", () => {
     expect(engineDetail("qwen3", { ...QWEN3_LIVE, profile: { ...QWEN3_LIVE.profile, mode: "voiceDesign", provider: "libtorch" } }))
       .toBe("0.6B VoiceDesign · LibTorch");
     expect(surfaceEngineDetail("kokoro", SURFACE_SETTINGS)).toBe("82M · Heart");
-    expect(surfaceEngineDetail("supertonic", SURFACE_SETTINGS)).toBe("300M · EN · Female");
+    expect(engineDetail("supertonic", supertonicEngine.defaultSettings)).toBe("300M · EN · Female");
     expect(engineDetail("neutts", neuttsEngine.defaultSettings)).toBe("English · neutts-nano · Q4 GGUF");
 
     expect(surfaceEngineVoiceLabel("audio8", { ...SURFACE_SETTINGS, audio8: { voice: "sophie", seed: null, temperature: null } })).toBe("Sophie");
@@ -283,7 +278,7 @@ describe("engine voices and labels", () => {
     expect(engineVoiceLabel("qwen3", { ...QWEN3_LIVE, profile: { ...QWEN3_LIVE.profile, mode: "voiceClone" } }))
       .toBe("Voice clone");
     expect(surfaceEngineVoiceLabel("supertonic3", SURFACE_SETTINGS)).toBe("M1");
-    expect(surfaceEngineVoiceLabel("supertonic", SURFACE_SETTINGS)).toBe("Female");
+    expect(engineVoiceLabel("supertonic", supertonicEngine.defaultSettings)).toBe("Female");
     expect(surfaceEngineVoiceLabel("kokoro", SURFACE_SETTINGS)).toBe("Heart");
     expect(engineVoiceLabel("neutts", { modelRepo: "neuphonic/neutts-nano-french-q4-gguf" }))
       .toBe("French · neutts-nano · Q4 GGUF");
@@ -329,9 +324,6 @@ describe("capability-aware signatures", () => {
   });
 
   it("uses each engine's own language setting", () => {
-    const korean = { ...SURFACE_SETTINGS, supertonic: { voice: "Female", language: "ko" } } as const;
-    expect(surfaceEngineSignatureParts("supertonic", korean, { tuning: TUNING, quality: 5 }))
-      .not.toEqual(signature("supertonic", TUNING));
     const japanese = { ...SURFACE_SETTINGS, supertonic3: { voice: "M1", language: "ja", seed: null } } as const;
     expect(surfaceEngineSignatureParts("supertonic3", japanese, { tuning: TUNING, quality: 5 }))
       .not.toEqual(signature("supertonic3", TUNING));
@@ -390,7 +382,6 @@ describe("capability-aware signatures", () => {
     )?.legacy;
     // Every engine hashed the whole Creator tuning and the quality control.
     expect(legacy("kokoro")).toEqual({ voice: SURFACE_SETTINGS.kokoro.voice, quality: 7, tuning: TUNING });
-    expect(legacy("supertonic")).toEqual({ voice: SURFACE_SETTINGS.supertonic.voice, quality: 7, tuning: TUNING });
     // Audio8 ignored speed, so its version 1 signature pinned it to 1.
     expect(legacy("audio8")).toEqual({
       voice: SURFACE_SETTINGS.audio8.voice,
@@ -438,7 +429,7 @@ describe("preview chunkers", () => {
       expect(enginePreviewChunks("kokoro", PREVIEW_TEXT, { settings: SURFACE_SETTINGS.kokoro, backend, quality: 5 }))
         .toEqual(chunkForKokoroDetailed(PREVIEW_TEXT, { backend }));
       for (const quality of [2, 5, 15]) {
-        expect(surfaceEnginePreviewChunks("supertonic", PREVIEW_TEXT, SURFACE_SETTINGS, { backend, quality }))
+        expect(enginePreviewChunks("supertonic", PREVIEW_TEXT, { settings: supertonicEngine.defaultSettings, backend, quality }))
           .toEqual(chunkForSupertonicDetailed(PREVIEW_TEXT, { runtime: { backend, quality } }));
         expect(surfaceEnginePreviewChunks("supertonic3", PREVIEW_TEXT, SURFACE_SETTINGS, { backend, quality }))
           .toEqual(chunkForSupertonicDetailed(PREVIEW_TEXT, {
@@ -470,7 +461,7 @@ describe("preview chunkers", () => {
   it("cap the first Supertonic passage the way both Supertonic workers do", () => {
     const longOpening = `${"An opening sentence that keeps running on, clause after clause, ".repeat(6)}until it ends. Then more.`;
     for (const id of ["supertonic", "supertonic3"] as const) {
-      const chunks = surfaceEnginePreviewChunks(id, longOpening, SURFACE_SETTINGS, { backend: "wasm", quality: 5 });
+      const chunks = enginePreviewChunks(id, longOpening, { settings: ENGINES[id].defaultSettings, backend: "wasm", quality: 5 });
       expect(chunks[0].text.length).toBeLessThanOrEqual(SUPERTONIC_FIRST_CHUNK_MAX_CHARS);
     }
   });

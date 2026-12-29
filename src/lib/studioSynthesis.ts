@@ -58,12 +58,14 @@ export function settingsForPreset<Id extends SurfaceEngineId>(
   const voice = preset?.voiceId;
   const language = preset?.settings.language;
   let settings: EngineSynthesisSettings[SurfaceEngineId];
-  switch (engineId) {
+  const selected: SurfaceEngineId = engineId;
+  switch (selected) {
     case "kokoro":
-      settings = { ...base.kokoro, ...(voice ? { voice } : {}) };
-      break;
-    case "supertonic":
-      settings = { ...base.supertonic, ...(voice ? { voice } : {}), ...(language ? { language } : {}) };
+    case "kitten":
+    case "paradee":
+    case "piper":
+    case "chatterbox":
+      settings = { ...base[selected], ...(voice ? { voice } : {}) };
       break;
     case "audio8":
       settings = { ...base.audio8, ...(voice ? { voice } : {}) };
@@ -144,7 +146,6 @@ export function presetFromSelection(engineId: SurfaceEngineId, base: SynthesisBa
         },
       };
     }
-    case "supertonic":
     case "supertonic3": {
       const live = settings[engineId];
       return { engineId, voiceId: live.voice, settings: { ...common, language: live.language } };

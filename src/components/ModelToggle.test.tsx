@@ -36,8 +36,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
       />,
     );
 
@@ -45,23 +44,23 @@ describe("ModelToggle", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     const menu = openPicker();
     expect(within(menu).getByText("Kokoro")).toBeInTheDocument();
-    expect(within(menu).getByText("Supertonic")).toBeInTheDocument();
+    expect(within(menu).getByText("Kitten TTS 2")).toBeInTheDocument();
+    expect(within(menu).queryByText("Supertonic")).toBeNull();
   });
 
-  it("omits legacy Supertonic when Electron exposes only Kokoro", () => {
+  it("shows only the allowed models", () => {
     render(
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
         visibleModels={["kokoro"]}
       />,
     );
 
     const menu = openPicker();
     expect(within(menu).getByText("Kokoro")).toBeInTheDocument();
-    expect(within(menu).queryByText("Supertonic")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Kitten TTS 2")).not.toBeInTheDocument();
   });
 
   it("selects a browser model and closes the menu", () => {
@@ -70,15 +69,14 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={onModelChange}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
       />,
     );
 
-    const supertonic = within(openPicker()).getByRole("menuitemradio", { name: /Supertonic/i });
-    fireEvent.pointerDown(supertonic);
-    fireEvent.click(supertonic);
-    expect(onModelChange).toHaveBeenCalledWith("supertonic");
+    const kitten = within(openPicker()).getByRole("menuitemradio", { name: /Kitten TTS 2/i });
+    fireEvent.pointerDown(kitten);
+    fireEvent.click(kitten);
+    expect(onModelChange).toHaveBeenCalledWith("kitten");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
@@ -91,8 +89,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={state}
-        supertonicState={readyState}
+        modelStates={{ kokoro: state, kitten: readyState }}
       />,
     );
 
@@ -103,22 +100,21 @@ describe("ModelToggle", () => {
   it("disables unavailable models and explains why", () => {
     render(
       <ModelToggle
-        activeModel="supertonic"
+        activeModel="kitten"
         onModelChange={() => {}}
-        kokoroState={loadingState}
-        supertonicState={readyState}
-        unavailableModels={{ kokoro: "Disabled on iOS" }}
+        modelStates={{ kokoro: loadingState, kitten: readyState }}
+        unavailableModels={{ kokoro: "Unavailable on this device" }}
       />,
     );
 
     const menu = openPicker();
     const kokoroButton = within(menu).getByRole("menuitemradio", { name: /Kokoro/i });
     expect(kokoroButton).toBeDisabled();
-    expect(kokoroButton).toHaveAttribute("title", "Disabled on iOS");
+    expect(kokoroButton).toHaveAttribute("title", "Unavailable on this device");
     expect(within(menu).getByText("Unavailable")).toBeInTheDocument();
     // The reason tells the user what to do, so it wraps instead of truncating;
     // a disabled button's title tooltip does not show in every browser.
-    expect(within(menu).getByText("Disabled on iOS")).not.toHaveClass("truncate");
+    expect(within(menu).getByText("Unavailable on this device")).not.toHaveClass("truncate");
   });
 
   it("keeps a model that has not started loading still, without a pinging ring", () => {
@@ -126,8 +122,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={{ ...loadingState, loading: false }}
-        supertonicState={readyState}
+        modelStates={{ kokoro: { ...loadingState, loading: false }, kitten: readyState }}
       />,
     );
     const trigger = screen.getByTestId("model-picker-trigger");
@@ -140,8 +135,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
         desktopModelOptions={[{
           key: "qwen3",
           label: "Qwen3-TTS",
@@ -154,7 +148,7 @@ describe("ModelToggle", () => {
 
     const menu = openPicker();
     expect(within(menu).getByText("Kokoro")).toBeInTheDocument();
-    expect(within(menu).getByText("Supertonic")).toBeInTheDocument();
+    expect(within(menu).getByText("Kitten TTS 2")).toBeInTheDocument();
     expect(within(menu).getByText("Qwen3-TTS")).toBeInTheDocument();
     expect(within(menu).getByText("Electron")).toBeInTheDocument();
     expect(within(menu).getByText("0.6B CustomVoice MLX / local runtime")).toBeInTheDocument();
@@ -167,8 +161,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={onModelChange}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
         desktopModelOptions={[{
           key: "qwen3",
           label: "Qwen3-TTS",
@@ -189,8 +182,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
         desktopModelOptions={[{
           key: "qwen3",
           label: "Qwen3-TTS",
@@ -215,8 +207,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
       />,
     );
 
@@ -224,11 +215,11 @@ describe("ModelToggle", () => {
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     const menu = screen.getByRole("menu");
     const kokoro = within(menu).getByRole("menuitemradio", { name: /Kokoro/i });
-    const supertonic = within(menu).getByRole("menuitemradio", { name: /Supertonic/i });
+    const kitten = within(menu).getByRole("menuitemradio", { name: /Kitten TTS 2/i });
     kokoro.focus();
     fireEvent.keyDown(kokoro, { key: "ArrowDown" });
-    expect(supertonic).toHaveFocus();
-    fireEvent.keyDown(supertonic, { key: "Escape" });
+    expect(kitten).toHaveFocus();
+    fireEvent.keyDown(kitten, { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
@@ -238,10 +229,9 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
-        visibleModels={["kokoro", "supertonic"]}
-        unavailableModels={{ supertonic: "Unavailable in this environment" }}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
+        visibleModels={["kokoro", "kitten"]}
+        unavailableModels={{ kitten: "Unavailable in this environment" }}
         desktopModelOptions={[{
           key: "qwen3",
           label: "Qwen3-TTS",
@@ -265,15 +255,14 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
         unavailableModels={{ kokoro: "Unavailable in this environment" }}
       />,
     );
 
     const trigger = screen.getByTestId("model-picker-trigger");
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitemradio", { name: /Supertonic/i })).toHaveFocus();
+    expect(screen.getByRole("menuitemradio", { name: /Kitten TTS 2/i })).toHaveFocus();
   });
 
   it("closes with Escape while focus remains on the trigger", () => {
@@ -281,8 +270,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
+        modelStates={{ kokoro: readyState, kitten: readyState }}
       />,
     );
 
@@ -300,8 +288,7 @@ describe("ModelToggle", () => {
         <ModelToggle
           activeModel="kokoro"
           onModelChange={() => {}}
-          kokoroState={readyState}
-          supertonicState={readyState}
+          modelStates={{ kokoro: readyState, kitten: readyState }}
         />
       </div>,
     );
@@ -319,8 +306,7 @@ describe("ModelToggle", () => {
         <ModelToggle
           activeModel="kokoro"
           onModelChange={() => {}}
-          kokoroState={readyState}
-          supertonicState={readyState}
+          modelStates={{ kokoro: readyState, kitten: readyState }}
         />
         <button type="button">After picker</button>
       </div>,
@@ -340,8 +326,7 @@ describe("ModelToggle", () => {
         <ModelToggle
           activeModel="kokoro"
           onModelChange={() => {}}
-          kokoroState={readyState}
-          supertonicState={readyState}
+          modelStates={{ kokoro: readyState, kitten: readyState }}
         />
       </div>,
     );
@@ -387,8 +372,7 @@ describe("ModelToggle", () => {
         <ModelToggle
           activeModel="kokoro"
           onModelChange={() => {}}
-          kokoroState={readyState}
-          supertonicState={readyState}
+          modelStates={{ kokoro: readyState, kitten: readyState }}
         />,
       );
 
@@ -407,16 +391,13 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={onModelChange}
-        kokoroState={readyState}
-        supertonicState={readyState}
-        modelStates={{ kitten: readyState, piper: loadingState, paradee: errorState }}
+        modelStates={{ kokoro: readyState, kitten: readyState, piper: loadingState, paradee: errorState }}
       />,
     );
 
     const menu = openPicker();
     expect(within(menu).getAllByRole("menuitemradio").map((item) => item.getAttribute("data-testid"))).toEqual([
       "model-option-kokoro",
-      "model-option-supertonic",
       "model-option-kitten",
       "model-option-paradee",
       "model-option-piper",
@@ -436,9 +417,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="paradee"
         onModelChange={() => {}}
-        kokoroState={readyState}
-        supertonicState={readyState}
-        modelStates={{ paradee: readyState }}
+        modelStates={{ kokoro: readyState, kitten: readyState, paradee: readyState }}
       />,
     );
 
@@ -454,8 +433,7 @@ describe("ModelToggle", () => {
       <ModelToggle
         activeModel="kokoro"
         onModelChange={onModelChange}
-        kokoroState={{ ...loadingState, downloadProgress: progress }}
-        supertonicState={readyState}
+        modelStates={{ kokoro: { ...loadingState, downloadProgress: progress }, kitten: readyState }}
       />
     );
     const { rerender } = render(view(10));
@@ -470,8 +448,7 @@ describe("ModelToggle", () => {
         <ModelToggle
           activeModel="kokoro"
           onModelChange={onModelChange}
-          kokoroState={loadingState}
-          supertonicState={readyState}
+          modelStates={{ kokoro: loadingState, kitten: readyState }}
           desktopModelOptions={[{ key: "audio8", label: "Audio8", onSelect: () => {} }]}
         />,
       );

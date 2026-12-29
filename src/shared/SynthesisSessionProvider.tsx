@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { AudioExportContext } from "../components/AudioExportContext";
 import { SynthesisSessionContext, SynthesisShellContext, type SynthesisShellState } from "./synthesisSessionContext";
-import { useSynthesisSessionState, type SynthesisSessionOptions } from "./useSynthesisSessionState";
+import { useSynthesisSessionState } from "./useSynthesisSessionState";
 
 /**
  * Creates the session every surface shares. Consumers of the whole session
@@ -10,11 +10,8 @@ import { useSynthesisSessionState, type SynthesisSessionOptions } from "./useSyn
  * slice, which changes only when the page, the settings or the header's
  * notices do.
  */
-export function SynthesisSessionProvider({
-  children,
-  ...options
-}: SynthesisSessionOptions & { children: ReactNode }) {
-  const session = useSynthesisSessionState(options);
+export function SynthesisSessionProvider({ children }: { children: ReactNode }) {
+  const session = useSynthesisSessionState();
   const { appSettings, chrome, environment, preferences, routing } = session;
   const studioDesktopModel = session.studio.desktopModel;
   const shell = useMemo<SynthesisShellState>(

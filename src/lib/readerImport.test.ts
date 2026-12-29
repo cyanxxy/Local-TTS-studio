@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { READER_COVER_MAX_DATA_URL_CHARS } from "./readerDocument";
 import {
   MAX_READER_TEXT_CHARS,
-  fetchRemoteDocument,
   parseEpubDocument,
   parseHtmlReaderDocument,
   parseMarkdownReaderDocument,
@@ -176,19 +175,6 @@ describe("readerImport", () => {
     expect(document.sourceUrl).toBe("https://example.com/article");
     expect(document.chapters.map((chapter) => chapter.title)).toContain("Indexed storage");
     expect(document.text).toContain("bookmarks");
-  });
-
-  it("checks URL response status and returns bounded HTML", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response("<article>Readable body</article>", {
-      status: 200,
-      headers: { "content-type": "text/html", "content-length": "32" },
-    }));
-    const result = await fetchRemoteDocument("https://example.com/story", fetcher);
-    expect(result.finalUrl).toBe("https://example.com/story");
-    expect(result.html).toContain("Readable body");
-    expect(fetcher).toHaveBeenCalledWith("https://example.com/story", expect.objectContaining({
-      signal: expect.any(AbortSignal),
-    }));
   });
 
   it("rejects an oversized EPUB entry before inflating it", () => {
@@ -485,29 +471,6 @@ shelves as she passed; it was labelled
   });
 
   describe("URL responses", () => {
-    const responseOf = (body: BodyInit, contentType: string) => vi.fn().mockResolvedValue(new Response(body, {
-      status: 200,
-      headers: { "content-type": contentType },
-    }));
-
-    it("rejects obviously binary content types", async () => {
-      for (const type of ["application/pdf", "image/png", "application/zip", "application/octet-stream", "video/mp4"]) {
-        await expect(fetchRemoteDocument("https://example.com/f", responseOf("x", type))).rejects.toThrow("can't be imported as text");
-      }
-      await expect(fetchRemoteDocument("https://example.com/f", responseOf("<p>x</p>", "application/xhtml+xml"))).resolves.toBeTruthy();
-    });
-
-    it("decodes with the header charset, then a meta charset, then UTF-8", async () => {
-      const latin1 = Uint8Array.from([0x63, 0x61, 0x66, 0xe9]);
-      expect((await fetchRemoteDocument("https://example.com/a", responseOf(latin1, "text/plain; charset=iso-8859-1"))).html).toBe("café");
-      const metaPage = Uint8Array.from([...strToU8('<meta charset="windows-1252"><p>'), 0xe9]);
-      expect((await fetchRemoteDocument("https://example.com/b", responseOf(metaPage, "text/html"))).html).toContain("<p>é");
-      const httpEquiv = Uint8Array.from([...strToU8('<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1"><p>'), 0xe9]);
-      expect((await fetchRemoteDocument("https://example.com/c", responseOf(httpEquiv, "text/html"))).html).toContain("<p>é");
-      expect((await fetchRemoteDocument("https://example.com/d", responseOf(strToU8("<p>naïve</p>"), "text/html"))).html).toBe("<p>naïve</p>");
-      expect((await fetchRemoteDocument("https://example.com/e", responseOf(strToU8("naïve"), "text/html; charset=bogus-label"))).html).toBe("naïve");
-    });
-
     it("imports text/plain with its paragraphs intact", () => {
       const document = parseHtmlReaderDocument({
         requestedUrl: "https://example.com/story.txt",

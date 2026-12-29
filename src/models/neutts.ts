@@ -46,7 +46,6 @@ export const neuttsEngine = {
   label: "NeuTTS Nano",
   params: NEUTTS_PARAMS,
   runtime: "rust-bridge",
-  targets: ["desktop"],
   // Reachable only from its setup page: every voice is cloned from a reference.
   picker: null,
   setupPage: {

@@ -4,6 +4,42 @@ All notable changes to Open TTS are documented here.
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-29
+
+### Changed
+
+- Upgraded Electron to 45.8.2. macOS and Windows use Chromium’s default
+  WebGPU checks. Idle windows can throttle again between audio sessions.
+- Open TTS offers a way to reopen Studio after a renderer crash, a stalled
+  window or a desktop bridge startup failure.
+- Open TTS now ships only the Electron app. `npm run dev` launches Electron
+  and `npm run build` builds the complete desktop app. Use `npm run build:renderer`
+  to check and bundle the interface without compiling the native bridge.
+- The standalone web app and its setup and preview commands have been removed.
+  The Supertonic 2 worker is now limited to the inference benchmark.
+- SQLite now handles all Reader writes. The upgrade importer preserves older
+  books, annotations, reading progress and the active book.
+- Supertonic 3 now shares worker startup, holds and eviction with the other
+  renderer engines. Studio and Reader keep separate Supertonic 3 selections.
+
+### Fixed
+
+- Reader saves pending progress when hidden or minimized during playback.
+  It also requests a save before Windows sign-out or shutdown.
+- Audiobook export waits for a successful download before showing **Saved**.
+  Cancelling or interrupting the save keeps cached chapters for a retry.
+- A saved Supertonic 2 preset can no longer change speed or report success
+  while another engine stays selected. Saved audio remains playable.
+- Settings counts Chatterbox downloads in IndexedDB and allows deletion
+  when an older file’s size is unavailable. It also lists legacy Supertonic 2
+  downloads when present.
+- Reader uses Supertonic 3’s passage limits and language when estimating
+  playback and highlighting text without explicit offsets.
+- Electron now sends a single isolation policy for worker scripts. This fixes
+  “Kokoro worker failed” when Chromium rejects duplicate headers.
+- A crashed renderer worker restarts on the next request. Studio now shows
+  model preparation and errors only for its own selection.
+
 ## [1.12.0] - 2026-12-15
 
 ### Added
@@ -1048,6 +1084,7 @@ All notable changes to Open TTS are documented here.
   tagged build can publish the full curated notes instead of only generated
   commit summaries.
 
+[1.13.0]: https://github.com/cyanxxy/Local-TTS-studio/releases/tag/v1.13.0
 [1.8.0]: https://github.com/cyanxxy/Local-TTS-studio/releases/tag/v1.8.0
 [1.7.5]: https://github.com/cyanxxy/Local-TTS-studio/releases/tag/v1.7.5
 [1.7.4]: https://github.com/cyanxxy/Local-TTS-studio/releases/tag/v1.7.4

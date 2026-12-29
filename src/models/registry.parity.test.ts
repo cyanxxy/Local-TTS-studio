@@ -38,7 +38,7 @@ import {
 } from "./qwen3";
 import { ENGINE_REGISTRY } from "./registry";
 
-// The registry is bundled into the web app and may not import `electron/`, so
+// The registry is bundled into the renderer and may not import `electron/`, so
 // the tables it mirrors are pinned to their desktop sources here, the way
 // `vite.audio8Catalogue.test.ts` pins the Audio8 display catalogue.
 

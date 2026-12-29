@@ -155,10 +155,6 @@ export function registerReaderLibraryIpc(
     return getReaderLibraryWorker().request("listDocuments");
   });
 
-  ipc.handle("reader-library:get-document", (_event, request) => {
-    return getReaderLibraryWorker().request("getDocument", [requestField(request, "id")]);
-  });
-
   ipc.handle("reader-library:save-document", (_event, request) => {
     return getReaderLibraryWorker().request("saveDocument", [requestField(request, "document")]);
   });

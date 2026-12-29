@@ -1,6 +1,6 @@
 import { env } from "@huggingface/transformers";
 import { MODELS } from "../constants";
-import type { ModelType } from "../types";
+import type { WorkerEngineId } from "../models/registry";
 import { KITTEN_CACHE_NAME, PARADEE_CACHE_NAME } from "./phonemeModels";
 import { PIPER_CACHE_NAME } from "./piperVoices";
 import { CHATTERBOX_DEFAULT_VOICE, CHATTERBOX_MODEL_ID } from "./chatterboxModel";
@@ -8,15 +8,17 @@ import {
   clearPersistentCacheEntries,
   clearPersistentCacheStorage,
   getPersistentCacheNames,
+  persistentCacheBytes,
 } from "./persistentCache";
+import { CHATTERBOX_TURBO_ASSETS } from "../workers/manifests/chatterbox";
+import { CHATTERBOX_DEFAULT_VOICE_ASSETS } from "../workers/manifests/chatterboxDefaultVoice";
 import { SUPERTONIC3_CACHE_NAME } from "./supertonic3Cache";
 import { resetTransformersCacheInitialization } from "./transformersCache";
 
 /**
- * Engines whose downloads live in this renderer's Cache Storage: the browser
- * engines, plus Supertonic 3, whose desktop-only worker runs in the renderer.
+ * Models with renderer-managed files, including legacy benchmark assets.
  */
-export type CacheStorageModel = ModelType | "supertonic3";
+export type CacheStorageModel = WorkerEngineId | "supertonic";
 
 export interface ClearModelCacheResult {
   deletedKeys: string[];
@@ -27,8 +29,10 @@ export interface ClearModelCacheForModelResult {
   deletedKeys: string[];
 }
 
-function isCacheStorageAvailable(): boolean {
-  return typeof caches !== "undefined";
+// The IndexedDB fallback also installs global caches, but has no native
+// CacheStorage.has or Cache.keys. Its entries are counted and cleared below.
+function hasNativeCacheStorage(): boolean {
+  return typeof caches !== "undefined" && typeof caches.has === "function";
 }
 
 function isTransformersCacheKey(key: string): boolean {
@@ -43,10 +47,6 @@ function toIndexedDbLabel(cacheName: string): string {
   return `indexeddb:${cacheName}`;
 }
 
-function isTransformersCacheEntryCacheKey(key: string): boolean {
-  return isTransformersCacheKey(key);
-}
-
 /**
  * Models whose workers keep their pinned files in a Cache Storage of their own
  * rather than in the shared Transformers.js cache, so clearing one is deleting
@@ -58,6 +58,10 @@ const OWN_CACHE_NAMES: Partial<Record<CacheStorageModel, string>> = {
   piper: PIPER_CACHE_NAME,
   supertonic3: SUPERTONIC3_CACHE_NAME,
 };
+
+function isSharedModelCache(key: string): boolean {
+  return isTransformersCacheKey(key) && !Object.values(OWN_CACHE_NAMES).includes(key);
+}
 
 /** Chatterbox keeps its pinned files in the shared Transformers.js cache, under these repositories. */
 const EXTRA_MODEL_REPOS: Partial<Record<CacheStorageModel, readonly string[]>> = {
@@ -76,7 +80,7 @@ function matchesModelCacheUrl(url: string, model: CacheStorageModel): boolean {
 }
 
 export async function getModelCacheKeys(): Promise<string[]> {
-  const cacheApiKeys = isCacheStorageAvailable()
+  const cacheApiKeys = hasNativeCacheStorage()
     ? (await caches.keys()).filter(isModelCacheKey)
     : [];
 
@@ -90,7 +94,7 @@ export async function getModelCacheKeys(): Promise<string[]> {
 export async function clearModelCache(): Promise<ClearModelCacheResult> {
   const deletedKeys: string[] = [];
 
-  if (isCacheStorageAvailable()) {
+  if (hasNativeCacheStorage()) {
     const keys = (await caches.keys()).filter(isModelCacheKey);
     const deleted = await Promise.all(
       keys.map(async (key) => ((await caches.delete(key)) ? key : null)),
@@ -122,22 +126,32 @@ async function sumCachedBytes(cache: Cache, requests: readonly Request[]): Promi
   return sizes.reduce((total, size) => total + size, 0);
 }
 
-/**
- * Bytes a model's downloads take in Cache Storage, counted over the same
- * entries `clearModelCacheForModel` removes. The IndexedDB fallback is only
- * used where Cache Storage is missing, which the desktop app never is.
- */
-export async function getModelCacheBytes(model: CacheStorageModel): Promise<number> {
-  if (!isCacheStorageAvailable()) return 0;
+// Older Chatterbox files were verified against these exact revision pins.
+const legacySizes = new Map(
+  [CHATTERBOX_TURBO_ASSETS, CHATTERBOX_DEFAULT_VOICE_ASSETS].flatMap((manifest) =>
+    Object.entries(manifest.files).map(([file, asset]) => [
+      "https://huggingface.co/" + manifest.repo + "/resolve/" + manifest.revision + "/" + file,
+      asset.byteLength,
+    ] as const)),
+);
 
+export async function getModelCacheBytes(model: CacheStorageModel): Promise<number | null> {
   const ownCacheName = OWN_CACHE_NAMES[model];
+  const persistent = await persistentCacheBytes(
+    ({ cacheName, url }) => ownCacheName !== undefined
+      ? cacheName === ownCacheName
+      : (model === "kokoro" && cacheName === "kokoro-voices")
+        || (isSharedModelCache(cacheName) && matchesModelCacheUrl(url, model)),
+    (url) => legacySizes.get(url),
+  );
+  if (persistent === null || !hasNativeCacheStorage()) return persistent;
   if (ownCacheName !== undefined) {
-    if (!(await caches.has(ownCacheName))) return 0;
+    if (!(await caches.has(ownCacheName))) return persistent;
     const cache = await caches.open(ownCacheName);
-    return sumCachedBytes(cache, await cache.keys());
+    return persistent + await sumCachedBytes(cache, await cache.keys());
   }
 
-  let bytes = 0;
+  let bytes = persistent;
   for (const key of await caches.keys()) {
     if (key === "kokoro-voices") {
       if (model === "kokoro") {
@@ -146,7 +160,7 @@ export async function getModelCacheBytes(model: CacheStorageModel): Promise<numb
       }
       continue;
     }
-    if (!isTransformersCacheEntryCacheKey(key) || Object.values(OWN_CACHE_NAMES).includes(key)) continue;
+    if (!isSharedModelCache(key)) continue;
     const cache = await caches.open(key);
     const requests = (await cache.keys()).filter((request) => matchesModelCacheUrl(request.url, model));
     bytes += await sumCachedBytes(cache, requests);
@@ -162,15 +176,20 @@ export async function clearModelCacheForModel(
 
   const ownCacheName = OWN_CACHE_NAMES[model];
   if (ownCacheName !== undefined) {
-    if (isCacheStorageAvailable() && (await caches.has(ownCacheName))) {
+    if (hasNativeCacheStorage() && (await caches.has(ownCacheName))) {
       const cache = await caches.open(ownCacheName);
       deletedEntries = (await cache.keys()).length;
       if (await caches.delete(ownCacheName)) deletedKeys.add(ownCacheName);
     }
+    if ((await getPersistentCacheNames()).includes(ownCacheName)) {
+      const removed = await clearPersistentCacheEntries(() => true, [ownCacheName]);
+      if (removed.length > 0) deletedKeys.add(toIndexedDbLabel(ownCacheName));
+      deletedEntries += removed.length;
+    }
     return { deletedEntries, deletedKeys: Array.from(deletedKeys) };
   }
 
-  if (isCacheStorageAvailable()) {
+  if (hasNativeCacheStorage()) {
     const keys = await caches.keys();
     for (const key of keys) {
       if (!isModelCacheKey(key)) continue;
@@ -182,19 +201,16 @@ export async function clearModelCacheForModel(
         continue;
       }
 
-      if (!isTransformersCacheEntryCacheKey(key)) continue;
+      if (!isSharedModelCache(key)) continue;
 
       const cache = await caches.open(key);
-      const cacheWithKeys = cache as Cache;
-      if (typeof cacheWithKeys.keys !== "function") continue;
-
-      const requests = await cacheWithKeys.keys();
+      const requests = await cache.keys();
       const matchingRequests = requests.filter((request) => matchesModelCacheUrl(request.url, model));
       if (matchingRequests.length === 0) continue;
 
       const deleted = await Promise.all(
         matchingRequests.map(async (request) => (
-          (await cacheWithKeys.delete(request)) ? request.url : null
+          (await cache.delete(request)) ? request.url : null
         )),
       );
       deletedEntries += deleted.filter((url): url is string => url !== null).length;
@@ -209,7 +225,7 @@ export async function clearModelCacheForModel(
     }
   }
 
-  const indexedDbTransformersKeys = indexedDbKeys.filter(isTransformersCacheEntryCacheKey);
+  const indexedDbTransformersKeys = indexedDbKeys.filter(isSharedModelCache);
   const clearedIndexedDbEntries = await clearPersistentCacheEntries(
     (entry) => matchesModelCacheUrl(entry.url, model),
     indexedDbTransformersKeys,

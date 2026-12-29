@@ -1,48 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
-import { getLocalBrowserSupport, type LocalBrowserSupport } from "../lib/browserSupport";
+import { BROWSER_ENGINE_IDS, type BrowserEngineId } from "../models/registry";
 import { getWebGPUStatus, type WebGPUStatus } from "../lib/webgpu";
 
 export interface AppEnvironment {
-  isElectronRuntime: boolean;
-  /** The entry point opted into desktop runtimes and the preload bridge is live. */
-  desktopRuntimesAvailable: boolean;
+  /** Only native engines require the preload bridge. */
+  audio8Available: boolean;
   /** `?profile=1` in a dev build: the model loader logs its timings. */
   debugProfiling: boolean;
-  browserSupport: LocalBrowserSupport;
-  /** WebGPU availability, or null until it has been probed (never probed without local inference). */
+  supportedModels: readonly BrowserEngineId[];
+  /** WebGPU availability, or null until it has been probed. */
   webgpuStatus: WebGPUStatus | null;
 }
 
-/** What the app runs on: shell, desktop runtimes, browser support and WebGPU. */
-export function useAppEnvironment(enableDesktopRuntimes: boolean): AppEnvironment {
-  const isElectronRuntime = Boolean(window.electron?.isElectron);
-  // Every desktop-only runtime needs both halves: the entry point that opts in
-  // and a live preload bridge. Studio previously gated Audio8 on the bridge
-  // alone, so the two surfaces could disagree about which models exist.
-  const desktopRuntimesAvailable = enableDesktopRuntimes && isElectronRuntime;
+export function useAppEnvironment(): AppEnvironment {
+  const audio8Available = Boolean(window.electron?.audio8);
   const debugProfiling = useMemo(
     () => typeof window !== "undefined"
       && import.meta.env.DEV
       && new URLSearchParams(window.location.search).get("profile") === "1",
     [],
   );
-  const browserSupport = useMemo(
-    () => getLocalBrowserSupport(typeof navigator === "undefined" ? undefined : navigator, isElectronRuntime),
-    [isElectronRuntime],
-  );
   const [webgpuStatus, setWebgpuStatus] = useState<WebGPUStatus | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
-    const isMac = typeof navigator !== "undefined"
-      && /Mac/i.test(navigator.platform || navigator.userAgent || "");
-    root.classList.toggle("is-electron", isElectronRuntime);
+    const isMac = window.electron?.platform === "darwin";
     root.classList.toggle("is-mac", isMac);
-  }, [isElectronRuntime]);
+  }, []);
 
-  const localInferenceSupported = browserSupport.isSupported;
   useEffect(() => {
-    if (!localInferenceSupported) return;
     let cancelled = false;
     void getWebGPUStatus().then((status) => {
       if (!cancelled) setWebgpuStatus(status);
@@ -50,13 +36,12 @@ export function useAppEnvironment(enableDesktopRuntimes: boolean): AppEnvironmen
     return () => {
       cancelled = true;
     };
-  }, [localInferenceSupported]);
+  }, []);
 
   return useMemo(() => ({
-    isElectronRuntime,
-    desktopRuntimesAvailable,
+    audio8Available,
     debugProfiling,
-    browserSupport,
+    supportedModels: BROWSER_ENGINE_IDS,
     webgpuStatus,
-  }), [browserSupport, debugProfiling, desktopRuntimesAvailable, isElectronRuntime, webgpuStatus]);
+  }), [debugProfiling, audio8Available, webgpuStatus]);
 }

@@ -22,7 +22,7 @@ const CLIP = chatterboxClipVoice("0123456789abcdef", "My narrator.wav");
 
 describe("Chatterbox Turbo engine descriptor", () => {
   it("is a desktop browser-worker engine that needs WebGPU, with cloning, seed and tags", () => {
-    expect(chatterboxEngine).toMatchObject({ id: "chatterbox", runtime: "browser-worker", picker: "browser", targets: ["desktop"] });
+    expect(chatterboxEngine).toMatchObject({ id: "chatterbox", runtime: "browser-worker", picker: "browser" });
     expect(engineRequiresWebGPU("chatterbox")).toBe(true);
     expect(engineRequiresWebGPU("kokoro")).toBe(false);
     expect(chatterboxEngine.capabilities).toEqual({

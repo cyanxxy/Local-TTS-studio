@@ -9,7 +9,7 @@ import {
   type EncodedChapterStore,
 } from "../lib/audiobook/exportAudiobook";
 import { planAudiobook, type AudiobookPlan, type AudiobookScope } from "../lib/audiobook/plan";
-import { downloadBlob, LOUDNESS_PRESETS } from "../lib/exportAudio";
+import { LOUDNESS_PRESETS } from "../lib/exportAudio";
 import {
   buildAudioSignature,
   type ReaderDocumentRecord,
@@ -33,7 +33,7 @@ export const AUDIOBOOK_ENCODING = {
   mastering: { enabled: true, targetLufs: -20, truePeakDb: -3, measure: "rms", ...ACX?.mastering },
 } as const;
 
-export type AudiobookExportStatus = "idle" | "running" | "done" | "failed";
+export type AudiobookExportStatus = "idle" | "running" | "saving" | "done" | "failed";
 
 export interface AudiobookExportState {
   status: AudiobookExportStatus;
@@ -64,7 +64,7 @@ interface Options {
   library: Pick<UseReaderLibraryReturn, "hasAudio" | "loadAudio">;
   /** Overridable for tests. */
   encode?: typeof exportAudioChunks;
-  save?: (blob: Blob, fileName: string) => void;
+  save?: (blob: Blob, fileName: string) => Promise<"completed" | "cancelled">;
 }
 
 export interface AudiobookExport {
@@ -75,6 +75,18 @@ export interface AudiobookExport {
   /** Stops the export; chapters already finished are kept for the next attempt. */
   cancel: () => void;
   dismiss: () => void;
+}
+
+async function saveAudiobook(blob: Blob, fileName: string) {
+  if (!window.electron?.saveAudiobook) throw new Error("The desktop save dialog is unavailable.");
+  const url = URL.createObjectURL(blob);
+  try {
+    const status = await window.electron.saveAudiobook(url, fileName);
+    if (status !== "completed" && status !== "cancelled") throw new Error("The audiobook could not be saved.");
+    return status;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function describe(cause: unknown): string {
@@ -95,7 +107,7 @@ export function useAudiobookExport({
   renderSection,
   library,
   encode = exportAudioChunks,
-  save = downloadBlob,
+  save = saveAudiobook,
 }: Options): AudiobookExport {
   const [state, setState] = useState<AudiobookExportState>(IDLE);
   const controllerRef = useRef<AbortController | null>(null);
@@ -181,13 +193,19 @@ export function useAudiobookExport({
       onProgress: (progress) => {
         if (controllerRef.current === controller) setState((current) => ({ ...current, progress }));
       },
-    }).then(({ blob, ...result }) => {
-      if (controller.signal.aborted) return;
-      save(blob, result.fileName);
+    }).then(async ({ blob, ...result }) => {
+      controller.signal.throwIfAborted();
+      setState({ ...IDLE, status: "saving", scope, format });
+      const outcome = await save(blob, result.fileName);
+      controller.signal.throwIfAborted();
+      if (outcome === "cancelled") {
+        setState(IDLE);
+        return;
+      }
       // Done: the chapters kept for a retry are no longer needed.
       resumeRef.current = null;
       setState({ status: "done", progress: null, error: null, result, scope, format });
-    }, (cause: unknown) => {
+    }).catch((cause: unknown) => {
       // A cancelled export is not a failure: the listener asked for it.
       if (controller.signal.aborted) {
         setState(IDLE);
@@ -203,7 +221,7 @@ export function useAudiobookExport({
     controllerRef.current?.abort(new DOMException("The export was cancelled.", "AbortError"));
   }, []);
   const dismiss = useCallback(() => {
-    setState((current) => (current.status === "running" ? current : IDLE));
+    setState((current) => (current.status === "running" || current.status === "saving" ? current : IDLE));
   }, []);
 
   return useMemo(() => ({ state, planFor, start, cancel, dismiss }), [cancel, dismiss, planFor, start, state]);

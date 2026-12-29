@@ -47,7 +47,7 @@ function setup(overrides: Partial<VoiceApplierDeps> = {}, qwen: Partial<VoiceApp
   const deps: VoiceApplierDeps = {
     selectBrowserModel: vi.fn(),
     selectDesktopModel: vi.fn(),
-    desktopEngineAvailability: { audio8: true, supertonic3: true, qwen3: true },
+    isEngineAvailable: () => true,
     patchVoice: vi.fn(),
     setSpeed: vi.fn(),
     navigate: vi.fn(),
@@ -64,6 +64,17 @@ function setup(overrides: Partial<VoiceApplierDeps> = {}, qwen: Partial<VoiceApp
 afterEach(resetStagedReferences);
 
 describe("useVoiceApplier", () => {
+  it.each(["supertonic", "chatterbox", "unknown"])("rejects unavailable %s presets before changing any settings", async (engineId) => {
+    const { deps, hook } = setup({ isEngineAvailable: (id) => id !== "chatterbox" });
+    const voice = entry({ ...kokoroPreset, preset: { ...kokoroPreset.preset, engineId } });
+    const outcome = await hook.result.current(voice, "studio");
+    expect(outcome.ok).toBe(false);
+    expect(deps.setSpeed).not.toHaveBeenCalled();
+    expect(deps.selectBrowserModel).not.toHaveBeenCalled();
+    expect(deps.patchVoice).not.toHaveBeenCalled();
+    expect(deps.navigate).not.toHaveBeenCalled();
+  });
+
   it("applies a browser engine voice and speed, then opens the surface", async () => {
     const { deps, hook } = setup();
     let result;
@@ -81,7 +92,7 @@ describe("useVoiceApplier", () => {
     expect(deps.selectDesktopModel).toHaveBeenCalledWith("studio", "audio8");
     expect(deps.patchVoice).toHaveBeenCalledWith("audio8", { voice: "arthur" });
 
-    const missing = setup({ desktopEngineAvailability: { audio8: false, supertonic3: true, qwen3: true } });
+    const missing = setup({ isEngineAvailable: (id) => id !== "audio8" });
     let result;
     await act(async () => { result = await missing.hook.result.current(entry(audio8Preset), "studio"); });
     expect(result).toMatchObject({ ok: false });

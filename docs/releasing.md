@@ -18,8 +18,8 @@ non-release pushes to `main`.
 
 Before a release branch merges, `.github/workflows/ci.yml` validates linting,
 the Electron type check, Vitest with the coverage thresholds from
-`vitest.config.ts`, and the web build on the Node release pinned in `.nvmrc`.
-A Node 26 leg repeats Vitest (without coverage) and the web build, since lint,
+`vitest.config.ts`, and the renderer build on the Node release pinned in `.nvmrc`.
+A Node 26 leg repeats Vitest (without coverage) and the renderer build, since lint,
 the type check, and the coverage gate do not depend on the Node version. A
 separate job in the same workflow runs the native-bridge integration test
 (`electron/rustLocalBridge.test.ts`) on Linux in its own Vitest process, so the
@@ -56,7 +56,7 @@ merged commit:
 - `npx vitest run --coverage --exclude "electron/rustLocalBridge.test.ts"`
 - `npm run test:rust:policy`
 - `npx vitest run electron/rustLocalBridge.test.ts`
-- `npm run build:web`
+- `npm run build:renderer`
 
 The tag and GitHub Release are created only after those checks pass and a
 matching checked-in release-notes file is present.
@@ -78,7 +78,7 @@ These stay out of CI because they call Hugging Face: `node scripts/pin-hf-assets
 2. Move the accumulated changelog entries into a dated version section and add
    `docs/releases/vMAJOR.MINOR.PATCH.md`.
 3. Run `npm run lint`, `npm run typecheck`, `npm run test`,
-   `npm run build:web`, and `npm run build:electron:main`. Add
+   `npm run build:renderer`, and `npm run build:electron:main`. Add
    `npm run lint:rust` when the release contains Rust changes; it is a required
    check in `.github/workflows/rust-bridge.yml`.
 4. Commit every release input, including `rust/vendor/`; CI cannot build an

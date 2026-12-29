@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BROWSER_ENGINE_IDS, type BrowserEngineId } from "../models/registry";
+import { WORKER_ENGINE_IDS, type WorkerEngineId } from "../models/registry";
 import type { WorkerInMessage, WorkerOutMessage } from "../types";
 import { BROWSER_MODEL_IDLE_EVICT_MS, useModelLoader, type UseModelLoaderOptions } from "./useModelLoader";
 
@@ -32,8 +32,8 @@ class MockWorker {
   }
 
   /** Which engine's module this worker runs, from its URL. */
-  get model(): BrowserEngineId | undefined {
-    return BROWSER_ENGINE_IDS.find((id) => this.url.pathname.endsWith(`/${id}.worker.ts`));
+  get model(): WorkerEngineId | undefined {
+    return WORKER_ENGINE_IDS.find((id) => this.url.pathname.endsWith(`/${id}.worker.ts`));
   }
 
   get loads(): WorkerInMessage[] {
@@ -43,7 +43,7 @@ class MockWorker {
 
 const LOAD = { type: "LOAD", preferredVoice: undefined, debugProfiling: false } as const;
 
-function renderLoader(model: BrowserEngineId, options: UseModelLoaderOptions = {}) {
+function renderLoader(model: WorkerEngineId, options: UseModelLoaderOptions = {}) {
   return renderHook(
     ({ model: current, options: currentOptions }) => useModelLoader(current, currentOptions),
     { initialProps: { model, options } },
@@ -69,7 +69,7 @@ describe("useModelLoader", () => {
     MockWorker.instances = [];
   });
 
-  it.each(BROWSER_ENGINE_IDS)("starts only the selected %s worker and marks its model loading", async (model) => {
+  it.each(WORKER_ENGINE_IDS)("starts only the selected %s worker and marks its model loading", async (model) => {
     const { result } = renderLoader(model);
 
     await waitFor(() => expect(result.current.states[model].loading).toBe(true));
@@ -79,17 +79,21 @@ describe("useModelLoader", () => {
     expect(MockWorker.instances[0].loads).toEqual([LOAD]);
     expect(result.current.states[model].downloadProgress).toBe(0);
     expect(result.current.states[model].error).toBeNull();
-    for (const other of BROWSER_ENGINE_IDS.filter((id) => id !== model)) {
+    for (const other of WORKER_ENGINE_IDS.filter((id) => id !== model)) {
       expect(result.current.getWorker(other)).toBeNull();
       expect(result.current.states[other].loading).toBe(false);
     }
   });
 
+  it("omits the benchmark-only model from the worker pool", () => {
+    expect(WORKER_ENGINE_IDS).not.toContain("supertonic");
+  });
+
   it("passes an engine's preferred voice and the profiling flag during load", async () => {
-    renderLoader("supertonic", { preferredVoices: { supertonic: "Male" }, debugProfiling: true });
+    renderLoader("kitten", { preferredVoices: { kitten: "nano:eleanor" }, debugProfiling: true });
 
     await waitFor(() => expect(MockWorker.instances[0]?.loads).toEqual([
-      { type: "LOAD", preferredVoice: "Male", debugProfiling: true },
+      { type: "LOAD", preferredVoice: "nano:eleanor", debugProfiling: true },
     ]));
   });
 
@@ -124,25 +128,70 @@ describe("useModelLoader", () => {
   });
 
   it("stores load-scoped worker errors and stops the loading state", async () => {
-    const { result } = renderLoader("supertonic");
+    const { result } = renderLoader("kitten");
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
 
     act(() => MockWorker.instances[0].emit({ type: "ERROR", message: "Failed to fetch model", scope: "load" }));
 
-    expect(result.current.states.supertonic).toMatchObject({ ready: false, loading: false, error: "Failed to fetch model" });
+    expect(result.current.states.kitten).toMatchObject({ ready: false, loading: false, error: "Failed to fetch model" });
   });
 
-  it("names the engine when its worker crashes", async () => {
-    const { result } = renderLoader("supertonic");
-    await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
+  it.each([
+    ["onerror", "Kitten TTS 2 worker failed."],
+    ["onmessageerror", "Kitten TTS 2 worker failed. The worker sent an unreadable message."],
+  ] as const)("names the engine on %s and retires its failed lease", async (event, expected) => {
+    const { result } = renderLoader("kitten");
+    await flushMicrotasks();
+    act(() => MockWorker.instances[0][event]?.(new Event(event.slice(2))));
+    expect(result.current.states.kitten.error).toBe(expected);
+    expect(result.current.getWorker("kitten")).toBeNull();
+    expect(MockWorker.instances[0].terminate).toHaveBeenCalledOnce();
+  });
 
-    act(() => MockWorker.instances[0].onerror?.(new Event("error")));
-    expect(result.current.states.supertonic.error).toBe("Supertonic worker failed.");
+  it.each(["onerror", "onmessageerror"] as const)("replaces a crashed Supertonic 3 worker on acquisition after %s", async (event) => {
+    const { result } = renderLoader("supertonic3");
+    await flushMicrotasks();
+    const failed = MockWorker.instances[0];
+    act(() => failed.emit({ type: "READY" }));
+    const lifetime = result.current.getWorkerLease("supertonic3")!.lifetime;
+    act(() => failed[event]?.(new Event(event.slice(2))));
+    expect(result.current.states.supertonic3.error).toBeTruthy();
+    let pending!: ReturnType<typeof result.current.acquireWorker>;
+    const controller = new AbortController();
+    act(() => { pending = result.current.acquireWorker("supertonic3", controller.signal); });
+    try {
+      await flushMicrotasks();
+      expect(failed.loads).toHaveLength(1);
+      expect(lifetime.aborted).toBe(true);
+      expect(failed.terminate).toHaveBeenCalledOnce();
+      const replacement = MockWorker.instances[1];
+      expect(replacement.loads).toHaveLength(1);
+      act(() => replacement.emit({ type: "READY" }));
+      const held = await pending;
+      expect(held.worker).toBe(replacement);
+      act(() => held.release());
+    } finally {
+      act(() => controller.abort());
+      await pending.catch(() => undefined);
+    }
+  });
 
-    act(() => MockWorker.instances[0].onmessageerror?.(new Event("messageerror")));
-    expect(result.current.states.supertonic.error).toBe(
-      "Supertonic worker failed. The worker sent an unreadable message.",
-    );
+  it("recreates a retained worker when returning to its surface after a crash", async () => {
+    const { result, rerender } = renderLoader("supertonic3");
+    await flushMicrotasks();
+    const first = MockWorker.instances[0];
+    rerender({ model: "kokoro", options: { retainedModels: ["supertonic3"] } });
+    act(() => first.onerror?.(new Event("error")));
+    await flushMicrotasks();
+    expect(result.current.states.supertonic3.error).toBeTruthy();
+    rerender({ model: "supertonic3", options: {} });
+    await flushMicrotasks();
+    const live = MockWorker.instances.at(-1)!;
+    expect(live.model).toBe("supertonic3");
+    expect(live).not.toBe(first);
+    expect(live.loads).toHaveLength(1);
+    act(() => live.emit({ type: "READY" }));
+    expect(result.current.states.supertonic3.ready).toBe(true);
   });
 
   it("starts no worker while no visible surface runs the browser model", async () => {
@@ -159,9 +208,9 @@ describe("useModelLoader", () => {
   });
 
   it("starts only workers the browser supports", async () => {
-    const { result } = renderLoader("supertonic", { supportedModels: ["supertonic"] });
+    const { result } = renderLoader("kitten", { supportedModels: ["kitten"] });
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
-    expect(result.current.getWorker("supertonic")).toBe(MockWorker.instances[0]);
+    expect(result.current.getWorker("kitten")).toBe(MockWorker.instances[0]);
 
     act(() => {
       result.current.loadModel("kokoro");
@@ -172,7 +221,7 @@ describe("useModelLoader", () => {
   });
 
   it("starts no worker for a selected engine the browser cannot run", async () => {
-    renderLoader("supertonic", { supportedModels: ["kokoro"] });
+    renderLoader("kitten", { supportedModels: ["kokoro"] });
     await flushMicrotasks();
 
     expect(MockWorker.instances).toHaveLength(0);
@@ -184,9 +233,9 @@ describe("useModelLoader", () => {
     expect(MockWorker.instances).toHaveLength(1);
     const kokoro = MockWorker.instances[0];
 
-    rerender({ model: "supertonic", options: {} });
+    rerender({ model: "kitten", options: {} });
     expect(MockWorker.instances).toHaveLength(2);
-    const supertonic = MockWorker.instances[1];
+    const kitten = MockWorker.instances[1];
     await act(async () => {
       vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS - 1);
       await Promise.resolve();
@@ -199,7 +248,7 @@ describe("useModelLoader", () => {
 
     expect(kokoro.terminate).toHaveBeenCalledOnce();
     expect(result.current.getWorker("kokoro")).toBeNull();
-    expect(result.current.getWorker("supertonic")).toBe(supertonic);
+    expect(result.current.getWorker("kitten")).toBe(kitten);
 
     rerender({ model: "kokoro", options: {} });
     await flushMicrotasks();
@@ -215,7 +264,7 @@ describe("useModelLoader", () => {
     const kokoro = MockWorker.instances[0];
     act(() => kokoro.emit({ type: "READY", voices: ["af_heart"], backend: "wasm" }));
 
-    rerender({ model: "kokoro", options: { active: false, retain: true } });
+    rerender({ model: "kokoro", options: { active: false, retainedModels: ["kokoro"] } });
     await act(async () => {
       vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS * 2);
       await Promise.resolve();
@@ -223,7 +272,7 @@ describe("useModelLoader", () => {
     expect(kokoro.terminate).not.toHaveBeenCalled();
     expect(result.current.states.kokoro.ready).toBe(true);
 
-    rerender({ model: "kokoro", options: { active: true, retain: true } });
+    rerender({ model: "kokoro", options: { active: true, retainedModels: ["kokoro"] } });
     await flushMicrotasks();
     expect(MockWorker.instances).toHaveLength(1);
     expect(kokoro.loads).toHaveLength(1);
@@ -236,7 +285,7 @@ describe("useModelLoader", () => {
     const kokoro = MockWorker.instances[0];
     const { lifetime } = result.current.getWorkerLease("kokoro")!;
 
-    rerender({ model: "kokoro", options: { active: false, retain: false } });
+    rerender({ model: "kokoro", options: { active: false, retainedModels: [] } });
     expect(kokoro.terminate).not.toHaveBeenCalled();
     await act(async () => {
       vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS);
@@ -268,7 +317,7 @@ describe("useModelLoader", () => {
   it("leaves a hard-cancelled worker down while no visible surface runs it", async () => {
     const { result, rerender } = renderLoader("kokoro");
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
-    rerender({ model: "kokoro", options: { active: false, retain: true } });
+    rerender({ model: "kokoro", options: { active: false, retainedModels: ["kokoro"] } });
 
     act(() => MockWorker.instances[0].emit({ type: "CANCELLED" }));
     await flushMicrotasks();
@@ -305,15 +354,31 @@ describe("useModelLoader", () => {
   });
 
   it("reloads a loaded model from scratch on request", async () => {
-    const { result } = renderLoader("supertonic");
+    const { result } = renderLoader("kitten");
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
     act(() => MockWorker.instances[0].emit({ type: "READY" }));
 
-    act(() => result.current.reloadModel("supertonic"));
+    act(() => result.current.reloadModel("kitten"));
 
     expect(MockWorker.instances[0].loads.at(-1)).toEqual({ ...LOAD, forceReload: true });
-    expect(result.current.states.supertonic).toMatchObject({ ready: false, loading: true });
-    expect(result.current.getWorkerLease("supertonic")?.ready).toBe(false);
+    expect(result.current.states.kitten).toMatchObject({ ready: false, loading: true });
+    expect(result.current.getWorkerLease("kitten")?.ready).toBe(false);
+  });
+
+  it("settles held loads and can start a fresh worker when device support returns", async () => {
+    const { result, rerender } = renderLoader("chatterbox");
+    await flushMicrotasks();
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = result.current.acquireWorker("chatterbox", new AbortController().signal).catch((error) => error);
+    });
+    rerender({ model: "chatterbox", options: { supportedModels: ["kokoro"] } });
+    expect(await pending).toEqual(new Error("Chatterbox Turbo is not available on this device."));
+    expect(MockWorker.instances[0].terminate).toHaveBeenCalledOnce();
+    expect(result.current.states.chatterbox.loading).toBe(false);
+    rerender({ model: "chatterbox", options: {} });
+    await flushMicrotasks();
+    expect(MockWorker.instances[1].loads).toEqual([LOAD]);
   });
 
   it("reports a worker that cannot be constructed once", async () => {
@@ -373,19 +438,19 @@ describe("useModelLoader", () => {
 
       let acquired: Awaited<ReturnType<typeof result.current.acquireWorker>> | undefined;
       act(() => {
-        void result.current.acquireWorker("supertonic", new AbortController().signal).then((value) => {
+        void result.current.acquireWorker("kitten", new AbortController().signal).then((value) => {
           acquired = value;
         });
       });
       await flushMicrotasks();
-      const supertonic = MockWorker.instances[1];
-      expect(supertonic.model).toBe("supertonic");
-      expect(supertonic.loads).toEqual([LOAD]);
+      const kitten = MockWorker.instances[1];
+      expect(kitten.model).toBe("kitten");
+      expect(kitten.loads).toEqual([LOAD]);
       expect(acquired).toBeUndefined();
 
-      act(() => supertonic.emit({ type: "READY" }));
+      act(() => kitten.emit({ type: "READY" }));
       await flushMicrotasks();
-      expect(acquired?.worker).toBe(supertonic);
+      expect(acquired?.worker).toBe(kitten);
       expect(acquired?.lifetime.aborted).toBe(false);
 
       // Held: the idle grace period does not apply.
@@ -393,7 +458,7 @@ describe("useModelLoader", () => {
         vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS * 2);
         await Promise.resolve();
       });
-      expect(supertonic.terminate).not.toHaveBeenCalled();
+      expect(kitten.terminate).not.toHaveBeenCalled();
 
       act(() => acquired?.release());
       act(() => acquired?.release());
@@ -401,7 +466,7 @@ describe("useModelLoader", () => {
         vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS);
         await Promise.resolve();
       });
-      expect(supertonic.terminate).toHaveBeenCalledOnce();
+      expect(kitten.terminate).toHaveBeenCalledOnce();
       expect(acquired?.lifetime.aborted).toBe(true);
       expect(result.current.getWorker("kokoro")).toBe(MockWorker.instances[0]);
     });
@@ -420,15 +485,15 @@ describe("useModelLoader", () => {
       expect(MockWorker.instances[0].loads).toHaveLength(1);
     });
 
-    it("rejects when the model fails to load, and retries a failure from before the call once", async () => {
-      const { result } = renderLoader("kokoro");
+    it.each(["kokoro", "supertonic3"] as const)("retries a prior %s load failure once, then rejects the fresh failure", async (model) => {
+      const { result } = renderLoader(model);
       await flushMicrotasks();
       const worker = MockWorker.instances[0];
       act(() => worker.emit({ type: "ERROR", message: "offline", scope: "load" }));
 
       let failure: unknown;
       act(() => {
-        result.current.acquireWorker("kokoro", new AbortController().signal).catch((error: unknown) => {
+        result.current.acquireWorker(model, new AbortController().signal).catch((error: unknown) => {
           failure = error;
         });
       });
@@ -446,12 +511,12 @@ describe("useModelLoader", () => {
       const controller = new AbortController();
       let failure: unknown;
       act(() => {
-        result.current.acquireWorker("supertonic", controller.signal).catch((error: unknown) => {
+        result.current.acquireWorker("kitten", controller.signal).catch((error: unknown) => {
           failure = error;
         });
       });
       await flushMicrotasks();
-      const supertonic = MockWorker.instances[1];
+      const kitten = MockWorker.instances[1];
 
       act(() => controller.abort(new Error("not needed")));
       await flushMicrotasks();
@@ -461,27 +526,27 @@ describe("useModelLoader", () => {
         vi.advanceTimersByTime(BROWSER_MODEL_IDLE_EVICT_MS);
         await Promise.resolve();
       });
-      expect(supertonic.terminate).toHaveBeenCalledOnce();
+      expect(kitten.terminate).toHaveBeenCalledOnce();
 
       const aborted = new AbortController();
       aborted.abort(new Error("already"));
-      await expect(result.current.acquireWorker("supertonic", aborted.signal)).rejects.toEqual(new Error("already"));
+      await expect(result.current.acquireWorker("kitten", aborted.signal)).rejects.toEqual(new Error("already"));
     });
 
     it("rejects engines the browser cannot run and workers that cannot be built", async () => {
       const { result } = renderLoader("kokoro", { supportedModels: ["kokoro"] });
-      await expect(result.current.acquireWorker("supertonic", new AbortController().signal))
-        .rejects.toThrow("Supertonic is not available in this browser.");
+      await expect(result.current.acquireWorker("kitten", new AbortController().signal))
+        .rejects.toThrow("Kitten TTS 2 is not available on this device.");
 
       vi.stubGlobal("Worker", class {
         constructor() {
           throw new Error("Workers are blocked.");
         }
       });
-      const blocked = renderLoader("supertonic", { active: false });
+      const blocked = renderLoader("kitten", { active: false });
       let failure: unknown;
       act(() => {
-        blocked.result.current.acquireWorker("supertonic", new AbortController().signal).catch((error: unknown) => {
+        blocked.result.current.acquireWorker("kitten", new AbortController().signal).catch((error: unknown) => {
           failure = error;
         });
       });
@@ -508,18 +573,18 @@ describe("useModelLoader", () => {
     });
 
     it("brings a held engine back after a hard restart even when no surface selects it", async () => {
-      const { result } = renderLoader("kokoro", { active: false, retain: false });
+      const { result } = renderLoader("kokoro", { active: false, retainedModels: [] });
       act(() => {
         // The pool unmounts after the test, which rejects the pending hold.
-        result.current.acquireWorker("supertonic", new AbortController().signal).catch(() => undefined);
+        result.current.acquireWorker("kitten", new AbortController().signal).catch(() => undefined);
       });
       await flushMicrotasks();
       expect(MockWorker.instances).toHaveLength(1);
 
-      act(() => result.current.hardRestartModel("supertonic"));
+      act(() => result.current.hardRestartModel("kitten"));
       await flushMicrotasks();
       expect(MockWorker.instances).toHaveLength(2);
-      expect(MockWorker.instances[1].model).toBe("supertonic");
+      expect(MockWorker.instances[1].model).toBe("kitten");
       expect(MockWorker.instances[1].loads).toEqual([LOAD]);
     });
   });

@@ -2,7 +2,6 @@ import { Suspense, useMemo, useState } from "react";
 import { Qwen3RuntimeProvider } from "../contexts/Qwen3RuntimeContext";
 import { AppFooter } from "../components/AppFooter";
 import { AppHeader } from "../components/AppHeader";
-import { BrowserSupportPanel } from "../components/BrowserSupportPanel";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LocalRuntimePages } from "../components/LocalRuntimePages";
 import { ReaderSurface } from "../components/ReaderSurface";
@@ -13,14 +12,7 @@ import { lazyWithRetry } from "./lazyWithRetry";
 import { SynthesisSessionProvider } from "./SynthesisSessionProvider";
 import { useSynthesisShell } from "./synthesisSessionContext";
 
-interface SynthesisAppProps {
-  enableDesktopRuntimes: boolean;
-  routeBasePath?: string;
-  createSupertonic3Worker?: () => Worker;
-}
-
-// The Voice Library page (cloning, design, previews) is a large subtree that
-// only the desktop build routes to, so it loads on first visit.
+// Load the Voice Library, cloning and design tools on first visit.
 const VoicesRoute = lazyWithRetry(() => import("../components/voices/VoicesRoute")
   .then((module) => module.VoicesRoute));
 
@@ -29,38 +21,31 @@ const VoicesRoute = lazyWithRetry(() => import("../components/voices/VoicesRoute
 const AppSettingsDialog = lazyWithRetry(() => import("../components/AppSettingsDialog")
   .then((module) => module.AppSettingsDialog));
 
-function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: boolean }) {
+function SynthesisShell() {
   // The shell's own slice of the session, so the header and footer do not
   // re-render with every keystroke, model-state tick and streamed chunk.
   const { appSettings, chrome, environment, preferences, routing, studioDesktopModel } = useSynthesisShell();
-  const { browserSupport, desktopRuntimesAvailable } = environment;
+  const { supportedModels, audio8Available } = environment;
   const { activePage, isReaderPage, isStudioPage } = routing;
   const isVoicesPage = activePage === "voices";
-  const localInferenceSupported = browserSupport.isSupported;
   // Reader focus layout: hides the app header and page tabs for reading.
   const [readerImmersive, setReaderImmersive] = useState(false);
-  const browserSupportPanel = browserSupport.message
-    ? <BrowserSupportPanel message={browserSupport.message} />
-    : null;
   const onSurface = isStudioPage || isReaderPage;
   const { showWasmBadge, webgpuModeNote, showSingleThreadedNote } = chrome;
   const cpuMode = useMemo(
     () => (showWasmBadge ? { note: webgpuModeNote, singleThreaded: showSingleThreadedNote } : null),
     [showSingleThreadedNote, showWasmBadge, webgpuModeNote],
   );
-  // The badges name the runtimes this build ships, not the one that happens
-  // to be selected, so Audio8 is listed on the same terms as the browser
-  // models wherever it exists.
   const runtimeBadges = useMemo(() => (
-    isStudioPage && localInferenceSupported && !browserSupport.message
+    isStudioPage
       ? [
-          // Supertonic 3 is the desktop build's Supertonic, so the name stays on both.
-          ...new Set(["Kokoro", "Supertonic", ...browserSupport.supportedModels.map((model) => getEngine(model).label)]),
+          ...supportedModels.map((model) => getEngine(model).label),
+          getEngine("supertonic3").label,
           "WebGPU · CPU",
-          ...(desktopRuntimesAvailable ? ["Audio8 · Native CPU"] : []),
+          ...(audio8Available ? ["Audio8 · Native CPU"] : []),
         ]
       : null
-  ), [browserSupport.message, browserSupport.supportedModels, desktopRuntimesAvailable, isStudioPage, localInferenceSupported]);
+  ), [supportedModels, audio8Available, isStudioPage]);
 
   return (
     <div className="min-h-screen font-sans text-text-primary">
@@ -76,15 +61,10 @@ function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: bool
           onOpenSettings={appSettings.onOpen}
           tabs={routing.tabs}
           activePage={activePage}
-          routeBasePath={routing.routeBasePath}
           onNavigate={routing.navigate}
         />
 
-        {onSurface && browserSupportPanel && (
-          <div className="mb-4">{browserSupportPanel}</div>
-        )}
-
-        <ErrorBanner error={localInferenceSupported && onSurface ? chrome.visibleError : null} />
+        <ErrorBanner error={onSurface ? chrome.visibleError : null} />
 
         {/* The page's own content; the header, notices and footer stay outside. */}
         <main>
@@ -92,16 +72,11 @@ function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: bool
               replays the fade; the animation is opacity-only so the Reader's
               fixed player dock keeps the viewport as its containing block. */}
           <div key={activePage} className="animate-page-swap">
-            {isStudioPage ? (
-              localInferenceSupported ? <StudioSurface /> : browserSupportPanel
-            ) : isReaderPage ? (
-              localInferenceSupported
-                ? <ReaderSurface immersive={readerImmersive} onImmersiveChange={setReaderImmersive} />
-                : browserSupportPanel
-            ) : null}
+            {isStudioPage && <StudioSurface />}
+            {isReaderPage && <ReaderSurface immersive={readerImmersive} onImmersiveChange={setReaderImmersive} />}
           </div>
 
-          {isVoicesPage && enableDesktopRuntimes && (
+          {isVoicesPage && (
             <SurfaceErrorBoundary name="The Voice Library" resetKeys={[activePage]}>
               <Suspense fallback={null}>
                 <VoicesRoute />
@@ -109,13 +84,13 @@ function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: bool
             </SurfaceErrorBoundary>
           )}
 
-          <LocalRuntimePages enableDesktopRuntimes={enableDesktopRuntimes} />
+          <LocalRuntimePages />
         </main>
 
         {!isReaderPage && (
           <AppFooter
             runtimeBadges={runtimeBadges}
-            note={(isStudioPage ? chrome.activeModelSupportMessage ?? browserSupport.message : null)
+            note={(isStudioPage ? chrome.activeModelSupportMessage : null)
               ?? "More local models as compatible runtimes land."}
           />
         )}
@@ -131,7 +106,6 @@ function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: bool
           <Suspense fallback={null}>
             <AppSettingsDialog
               open={appSettings.open}
-              desktopModelsAvailable={desktopRuntimesAvailable}
               preferences={preferences.value}
               onChange={preferences.update}
               onReset={preferences.reset}
@@ -144,18 +118,12 @@ function SynthesisShell({ enableDesktopRuntimes }: { enableDesktopRuntimes: bool
   );
 }
 
-export function SynthesisApp({ enableDesktopRuntimes, routeBasePath, createSupertonic3Worker }: SynthesisAppProps) {
+export function SynthesisApp() {
   return (
     <Qwen3RuntimeProvider>
-      <SynthesisSessionProvider
-        enableDesktopRuntimes={enableDesktopRuntimes}
-        routeBasePath={routeBasePath}
-        createSupertonic3Worker={createSupertonic3Worker}
-      >
-        <SynthesisShell enableDesktopRuntimes={enableDesktopRuntimes} />
+      <SynthesisSessionProvider>
+        <SynthesisShell />
       </SynthesisSessionProvider>
     </Qwen3RuntimeProvider>
   );
 }
-
-export default SynthesisApp;

@@ -31,7 +31,7 @@ describe("appState", () => {
     vi.restoreAllMocks();
   });
 
-  it("returns defaults and honors a valid legacy model when no saved state exists", () => {
+  it("falls back to Kokoro for a legacy Supertonic 2 selection", () => {
     expect(getInitialAppState()).toEqual({
       model: "kokoro",
       text: DEFAULT_TEXT,
@@ -42,7 +42,7 @@ describe("appState", () => {
 
     localStorage.setItem(LEGACY_MODEL_STORAGE_KEY, "supertonic");
 
-    expect(getInitialAppState().model).toBe("supertonic");
+    expect(getInitialAppState().model).toBe("kokoro");
   });
 
   it("migrates the v1 app state, including its voices, until v2 is written", () => {
@@ -58,7 +58,7 @@ describe("appState", () => {
     }));
 
     expect(getInitialAppState()).toEqual({
-      model: "supertonic",
+      model: "kokoro",
       text: "Saved script",
       quality: QUALITY_MIN,
       desktopModels: { studio: null, reader: null },
@@ -102,7 +102,7 @@ describe("appState", () => {
     }));
 
     expect(getInitialAppState()).toEqual({
-      model: "supertonic",
+      model: "kokoro",
       text: DEFAULT_TEXT,
       quality: QUALITY_MAX,
       desktopModels: { studio: null, reader: null },
@@ -120,7 +120,7 @@ describe("appState", () => {
 
   it("round-trips each surface's desktop model and every engine's settings", () => {
     persistAppState({
-      model: "supertonic",
+      model: "kitten",
       text: "Saved",
       quality: 4,
       desktopModels: { studio: "qwen3", reader: "supertonic3" },
@@ -135,7 +135,7 @@ describe("appState", () => {
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? "{}")).toMatchObject({ version: 2 });
     expect(getInitialAppState()).toEqual({
-      model: "supertonic",
+      model: "kitten",
       text: "Saved",
       quality: 4,
       desktopModels: { studio: "qwen3", reader: "supertonic3" },
@@ -412,14 +412,14 @@ describe("appState", () => {
   });
 
   it("persists app and creator state while tolerating storage failures", () => {
-    persistAppState({ model: "supertonic", text: "Saved" });
+    persistAppState({ model: "kitten", text: "Saved" });
     persistCreatorState({ preset: "custom", exportFormat: "mp3" });
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? "{}")).toMatchObject({
-      model: "supertonic",
+      model: "kitten",
       text: "Saved",
     });
-    expect(localStorage.getItem(LEGACY_MODEL_STORAGE_KEY)).toBe("supertonic");
+    expect(localStorage.getItem(LEGACY_MODEL_STORAGE_KEY)).toBe("kitten");
     expect(JSON.parse(localStorage.getItem(CREATOR_STATE_STORAGE_KEY) ?? "{}")).toMatchObject({
       version: 2,
       preset: "custom",

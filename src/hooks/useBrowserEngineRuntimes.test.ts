@@ -1,6 +1,6 @@
+import { useModelLoader } from "./useModelLoader";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LocalBrowserSupport } from "../lib/browserSupport";
 import { PlaybackClock } from "../lib/playbackClock";
 import type { SynthesisChunk } from "../shared/engineRuntime";
 import type { WorkerInMessage, WorkerOutMessage } from "../types";
@@ -62,24 +62,17 @@ function createPlayer() {
   } as unknown as UseAudioPlayerReturn;
 }
 
-const SUPPORT: LocalBrowserSupport = {
-  isSupported: true,
-  isIOS: false,
-  message: null,
-  supportedModels: ["kokoro", "supertonic"],
-  unsupportedModelMessages: {},
-};
+const SUPPORT = ["kokoro", "kitten"] as const;
 
 function renderRuntimes(savedKokoroVoice = "af_heart") {
   const player = createPlayer();
   const setShowPlayer = vi.fn();
   const view = renderHook(() => useBrowserEngineRuntimes({
     activeModel: "kokoro",
-    active: true,
-    retain: true,
-    browserSupport: SUPPORT,
+    loader: useModelLoader("kokoro"),
+    supportedModels: SUPPORT,
     text: "Enough text for the surface to speak.",
-    savedVoices: { kokoro: savedKokoroVoice, supertonic: "Female", kitten: "Bella", paradee: "heart", piper: "en_US-kristin-medium", chatterbox: "chatterbox-default" },
+    savedVoices: { kokoro: savedKokoroVoice, kitten: "Bella", paradee: "heart", piper: "en_US-kristin-medium", chatterbox: "chatterbox-default" },
     generationSettings: { speed: 1, quality: 5 },
     player,
     setShowPlayer,
@@ -103,13 +96,13 @@ describe("useBrowserEngineRuntimes", () => {
   it("drives the surface through the active engine only, and leaves the other idle", async () => {
     const { result, player } = renderRuntimes();
     await waitFor(() => expect(result.current.runtimes.kokoro.canGenerate).toBe(true));
-    const { supertonic } = result.current.runtimes;
+    const { kitten } = result.current.runtimes;
 
-    expect(supertonic).toMatchObject({ id: "supertonic", canGenerate: false, isGenerating: false, error: null });
+    expect(kitten).toMatchObject({ id: "kitten", canGenerate: false, isGenerating: false, error: null });
     act(() => {
-      supertonic.handleGenerate();
-      supertonic.cancelActiveGeneration();
-      supertonic.resetGeneratedAudio();
+      kitten.handleGenerate();
+      kitten.cancelActiveGeneration();
+      kitten.resetGeneratedAudio();
     });
     expect(player.reset).not.toHaveBeenCalled();
     expect(kokoroWorker()?.generations).toHaveLength(0);
@@ -125,7 +118,7 @@ describe("useBrowserEngineRuntimes", () => {
     expect(result.current.voicesInUse.kokoro).toBe("af_retired");
 
     await waitFor(() => expect(result.current.voices.kokoro).toEqual(["af_heart", "af_bella"]));
-    expect(result.current.voicesInUse).toMatchObject({ kokoro: "af_heart", supertonic: "Female" });
+    expect(result.current.voicesInUse).toMatchObject({ kokoro: "af_heart", kitten: "Bella" });
   });
 
   it("refuses to start a generation, and holds a retake, while a request renders on the same worker", async () => {
@@ -223,21 +216,21 @@ describe("useBrowserEngineRuntimes", () => {
     expect(result.current.isRetakingSegment).toBe(false);
   });
 
-  it("speaks a Supertonic 2 request in its own language", async () => {
+  it("uses the voice from a background Kitten request", async () => {
     const { result } = renderRuntimes();
     const request = (async () => {
-      for await (const chunk of result.current.runtimes.supertonic.synthesize({
-        text: "Bonjour à tous.",
-        settings: { voice: "Male", language: "fr" },
+      for await (const chunk of result.current.runtimes.kitten.synthesize({
+        text: "Hello everyone.",
+        settings: { voice: "nano:eleanor" },
         tuning: { speed: 1, quality: 5, language: "en" },
       })) void chunk;
     })();
-    const supertonicWorker = () => LoadingWorker.instances.find((worker) => worker.url.includes("/supertonic.worker"));
-    await waitFor(() => expect(supertonicWorker()?.generations).toHaveLength(1));
+    const kittenWorker = () => LoadingWorker.instances.find((worker) => worker.url.includes("/kitten.worker"));
+    await waitFor(() => expect(kittenWorker()?.generations).toHaveLength(1));
 
-    const [generation] = supertonicWorker()!.generations as Array<Extract<WorkerInMessage, { type: "GENERATE" }>>;
-    expect(generation).toMatchObject({ voice: "Male", language: "fr" });
-    act(() => supertonicWorker()!.emit({ type: "GENERATION_COMPLETE", generationId: generation.generationId }));
+    const [generation] = kittenWorker()!.generations as Array<Extract<WorkerInMessage, { type: "GENERATE" }>>;
+    expect(generation).toMatchObject({ voice: "nano:eleanor" });
+    act(() => kittenWorker()!.emit({ type: "GENERATION_COMPLETE", generationId: generation.generationId }));
     await request;
   });
 
@@ -245,11 +238,10 @@ describe("useBrowserEngineRuntimes", () => {
     referenceSync.failure = new Error("This cloned voice is no longer loaded.");
     const { result, rerender } = renderHook(({ referenceId }: { referenceId: string }) => useBrowserEngineRuntimes({
       activeModel: "chatterbox",
-      active: true,
-      retain: true,
-      browserSupport: { ...SUPPORT, supportedModels: ["kokoro", "chatterbox"] },
+      loader: useModelLoader("chatterbox"),
+      supportedModels: ["kokoro", "chatterbox"],
       text: "Enough text for the surface to speak.",
-      savedVoices: { kokoro: "af_heart", supertonic: "Female", kitten: "Bella", paradee: "heart", piper: "en_US-kristin-medium", chatterbox: referenceId },
+      savedVoices: { kokoro: "af_heart", kitten: "Bella", paradee: "heart", piper: "en_US-kristin-medium", chatterbox: referenceId },
       generationSettings: { speed: 1, quality: 5 },
       engineFields: { referenceId },
       player: createPlayer(),

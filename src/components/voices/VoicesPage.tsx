@@ -2,7 +2,6 @@ import { useCallback, useId, useState } from "react";
 import { AudioLines, Library, Wand2 } from "lucide-react";
 import type { PresetSynthesize } from "../../lib/presetSynthesis";
 import { libraryCatalogVoice, type CatalogVoice, type RuntimeVoiceMap } from "../../lib/voiceLibrary/catalog";
-import type { TranscribeClip } from "../../lib/voiceLibrary/cloneWizard";
 import type { VoiceRecord } from "../../lib/voiceLibrary/types";
 import type { CreateAuditionAudio } from "../../hooks/useAudition";
 import type { ApplyResult, ApplySurface } from "../../hooks/useVoiceApplier";
@@ -15,14 +14,13 @@ import { VoiceLibraryPanel } from "./VoiceLibraryPanel";
 export interface VoicesPageProps {
   library: UseVoiceLibraryReturn;
   runtimeVoices: RuntimeVoiceMap;
+  canPreview?: (id: string) => boolean;
   synthesize: PresetSynthesize;
   renderKey?: (voice: CatalogVoice) => Promise<string>;
   apply: (voice: CatalogVoice, surface: ApplySurface) => Promise<ApplyResult>;
   /** Whether a Qwen3 VoiceDesign model is installed, and what to tell the user when it is not. */
   designAvailable: boolean;
   designUnavailableReason?: string;
-  /** Automatic transcription for the cloning wizard; absent while it is paused. */
-  transcribe?: TranscribeClip;
   createRecorder?: UseMicRecorderOptions["createRecorder"];
   createAudio?: CreateAuditionAudio;
   saveFile?: (blob: Blob, fileName: string) => void;
@@ -43,12 +41,12 @@ type TabId = typeof TABS[number]["id"];
 export function VoicesPage({
   library,
   runtimeVoices,
+  canPreview,
   synthesize,
   renderKey,
   apply,
   designAvailable,
   designUnavailableReason,
-  transcribe,
   createRecorder,
   createAudio,
   saveFile,
@@ -99,6 +97,7 @@ export function VoicesPage({
           <VoiceLibraryPanel
             library={library}
             runtimeVoices={runtimeVoices}
+            canPreview={canPreview}
             synthesize={synthesize}
             renderKey={renderKey}
             apply={apply}
@@ -107,7 +106,7 @@ export function VoicesPage({
           />
         </div>
         <div role="tabpanel" id={`${baseId}-clone-panel`} aria-labelledby={`${baseId}-clone-tab`} hidden={tab !== "clone"}>
-          <CloneWizard active={tab === "clone"} library={library} onUse={applyRecord} transcribe={transcribe} createRecorder={createRecorder} createAudio={createAudio} />
+          <CloneWizard active={tab === "clone"} library={library} onUse={applyRecord} createRecorder={createRecorder} createAudio={createAudio} />
         </div>
         <div role="tabpanel" id={`${baseId}-design-panel`} aria-labelledby={`${baseId}-design-tab`} hidden={tab !== "design"}>
           <VoiceDesignPanel

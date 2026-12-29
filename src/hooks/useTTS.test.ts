@@ -83,7 +83,7 @@ describe("useTTS", () => {
     const onComplete = vi.fn();
 
     const { result } = renderHook(() => useTTS({
-      getWorker: workerLookup({ kokoro: { current: kokoroWorker as unknown as Worker }, supertonic: { current: null } }),
+      getWorker: workerLookup({ kokoro: { current: kokoroWorker as unknown as Worker }, kitten: { current: null } }),
       onAudioChunk,
       onComplete,
     }));
@@ -153,13 +153,13 @@ describe("useTTS", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { result } = renderHook(() => useTTS({
-      getWorker: workerLookup({ kokoro: { current: null }, supertonic: { current: worker as unknown as Worker } }),
+      getWorker: workerLookup({ kokoro: { current: null }, kitten: { current: worker as unknown as Worker } }),
       onAudioChunk: vi.fn(),
       onComplete: vi.fn(),
     }));
 
     act(() => {
-      result.current.generate("abcdef", "supertonic", "Female", SETTINGS);
+      result.current.generate("abcdef", "kitten", "Female", SETTINGS);
     });
     act(() => {
       worker.emit({
@@ -189,13 +189,13 @@ describe("useTTS", () => {
   it("ignores missing workers and can cancel an active generation", () => {
     const worker = new MockWorker();
     const { result } = renderHook(() => useTTS({
-      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
       onAudioChunk: vi.fn(),
       onComplete: vi.fn(),
     }));
 
     act(() => {
-      result.current.generate("No worker", "supertonic", "Female", SETTINGS);
+      result.current.generate("No worker", "kitten", "Female", SETTINGS);
     });
     expect(result.current.isGenerating).toBe(false);
 
@@ -213,7 +213,7 @@ describe("useTTS", () => {
     vi.useFakeTimers();
     const worker = new MockWorker();
     const { result } = renderHook(() => useTTS({
-      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
       onAudioChunk: vi.fn(),
       onComplete: vi.fn(),
     }));
@@ -240,7 +240,7 @@ describe("useTTS", () => {
     vi.useFakeTimers();
     const worker = new MockWorker();
     const { result } = renderHook(() => useTTS({
-      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
       onAudioChunk: vi.fn(),
       onComplete: vi.fn(),
     }));
@@ -260,7 +260,7 @@ describe("useTTS", () => {
   it("keeps its identity across renders until its state changes", () => {
     const worker = new MockWorker();
     const options = {
-      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+      getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
       onAudioChunk: vi.fn(),
       onComplete: vi.fn(),
     };

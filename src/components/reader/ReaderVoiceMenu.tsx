@@ -29,9 +29,6 @@ interface ReaderVoiceMenuProps {
   desktopModelOptions: ReaderDesktopModelOption[];
   selectedDesktopModel: ReaderDesktopModelOption | undefined;
   desktopModelSettings?: ReactNode;
-  kokoroState: ModelState;
-  supertonicState: ModelState;
-  /** The load state of the other browser engines (Kitten, Paradee, Piper). */
   modelStates?: Partial<Record<ModelType, ModelState>>;
   /** The selected browser engine's load state, for voice downloads. */
   browserModelState?: ModelState;
@@ -60,8 +57,6 @@ export const ReaderVoiceMenu = memo(function ReaderVoiceMenu({
   desktopModelOptions,
   selectedDesktopModel,
   desktopModelSettings,
-  kokoroState,
-  supertonicState,
   modelStates,
   browserModelState,
   visibleModels,
@@ -122,8 +117,6 @@ export const ReaderVoiceMenu = memo(function ReaderVoiceMenu({
               activeModel={activeModel}
               onModelChange={onModelChange}
               desktopModelOptions={desktopModelOptions}
-              kokoroState={kokoroState}
-              supertonicState={supertonicState}
               modelStates={modelStates}
               visibleModels={visibleModels}
               unavailableModels={unavailableModels}
@@ -141,7 +134,7 @@ export const ReaderVoiceMenu = memo(function ReaderVoiceMenu({
               />
             )}
 
-            {!selectedDesktopModel && activeModel === "supertonic" && (
+            {selectedDesktopModel?.key === "supertonic3" && (
               <div>
                 <div className="mb-2 flex items-baseline justify-between">
                   <label htmlFor={qualityId} className="text-sm font-semibold text-text-secondary">

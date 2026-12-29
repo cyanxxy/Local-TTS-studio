@@ -15,23 +15,19 @@ process in [releasing.md](./releasing.md).
   - Windows: Visual Studio 2022 or its Build Tools with the "Desktop development with C++" workload (the build packages the Visual C++ runtime from it), CMake on `PATH`, LLVM for `libclang` (`clang` on `PATH` or `LIBCLANG_PATH` set; the npm build scripts add `-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` to `BINDGEN_EXTRA_CLANG_ARGS`, so an LLVM older than the one the MSVC STL asserts still parses its headers; set it yourself when running `cargo` directly), plus `LIBTORCH` pointing at a LibTorch 2.7.0 release directory
   - Windows: the default Rust target directory is `<drive>:\ott-target\<hash>` rather than under `%TEMP%`, because llama.cpp's CMake tree otherwise crosses the 260-character path limit under a long user profile; set `CARGO_TARGET_DIR` to choose another short path
 - The Rust scripts build for the app's minimum macOS (`minimumSystemVersion`, currently 26.0) unless `MACOSX_DEPLOYMENT_TARGET` is already set, matching CI, so a bridge built on a newer macOS still runs on the oldest supported release.
-- The web app alone can run without Rust; desktop commands build `rust/local-tts-bridge` before launching Electron.
+- Desktop commands build `rust/local-tts-bridge` before launching Electron.
 - Optional document tools for desktop imports: LibreOffice for Office/OpenDocument files, ImageMagick for images, and Ghostscript for PDFs that require it.
 
 ## Setup
 
 ```bash
-npm run setup:web      # reproducible web dependency setup
-npm run dev:web        # web app -> http://localhost:5173/studio
-
 npm run setup:desktop  # dependency setup + native prerequisite checks
-npm run dev:desktop    # Vite + Electron desktop app
+npm run dev            # build the native bridge and launch Electron
 ```
 
-The setup commands use the exact lockfile and print actionable prerequisites instead of silently modifying system tools. `npm run doctor:desktop` runs the same Node, npm, platform, and native prerequisite checks without installing anything. The verified Node version lives in `.nvmrc`, so running `nvm use` in the repository root selects it. Changing that pin carries one constraint — see [Install scripts](#install-scripts).
+The setup command uses the exact lockfile and prints actionable prerequisites instead of silently modifying system tools. `npm run doctor:desktop` runs the same Node, npm, platform, and native prerequisite checks without installing anything. The verified Node version lives in `.nvmrc`, so running `nvm use` in the repository root selects it. Changing that pin carries one constraint — see [Install scripts](#install-scripts).
 
-The web app is served at [`http://localhost:5173/studio`](http://localhost:5173/studio).
-The Electron app opens the desktop shell under `/desktop/*`. Supertonic 3 appears only in this desktop shell and downloads its pinned ONNX assets on first selection. Qwen3 appears after the Rust bridge probes successfully; selecting it exposes shared voice controls inline, while **Model setup** opens guided download, repair, voice-clone, and VoiceDesign configuration.
+Electron opens `/desktop/studio` through Vite on port 5173 during development and through the local `app://` protocol in production. The renderer requires the Electron preload bridge. Quitting Electron stops Vite. Supertonic 3 runs in a renderer worker and downloads its pinned ONNX assets on first selection. Qwen3 appears after the Rust bridge probes successfully; selecting it exposes shared voice controls inline, while **Model setup** opens guided download, repair, voice-clone, and VoiceDesign configuration.
 
 The dedicated NeuTTS and Qwen setup pages are hidden by default; enable them under **Settings → Optional models**. Qwen remains selectable inside Studio and Reader either way.
 
@@ -46,7 +42,7 @@ The allowlist pins exact versions (`esbuild@0.28.2`, `onnxruntime-node@1.30.0`, 
 
 <br>
 
-**Why `engine-strict` and not `engines.npm` alone.** npm older than 11.17.0 does not understand `strict-allow-scripts` or `allowScripts`; it ignores both and runs every install script silently. `engines.npm` on its own only prints `npm warn EBADENGINE` and still exits 0 — which would install the tree with the policy switched off. `engine-strict=true` turns that warning into a refusal. `npm run setup:web` and `npm run setup:desktop` check the version and stop even earlier.
+**Why `engine-strict` and not `engines.npm` alone.** npm older than 11.17.0 does not understand `strict-allow-scripts` or `allowScripts`; it ignores both and runs every install script silently. `engines.npm` on its own only prints `npm warn EBADENGINE` and still exits 0 — which would install the tree with the policy switched off. `engine-strict=true` turns that warning into a refusal. `npm run setup:desktop` checks the version and stops even earlier.
 
 **It applies to dependencies too.** `engine-strict` enforces `engines` ranges across the whole tree, not just this package. Optional dependencies are exempt, which is what keeps the unmet platform-specific optional packages from tripping it. A bump that introduces a stricter `engines` range on a non-optional package will fail the install; the `EBADENGINE` error names the offending package.
 
@@ -58,19 +54,17 @@ The allowlist pins exact versions (`esbuild@0.28.2`, `onnxruntime-node@1.30.0`, 
 
 | Command | Description |
 |---|---|
-| `npm run setup:web` | Install the exact lockfile dependencies for web development |
 | `npm run setup:desktop` · `npm run doctor:desktop` | Install/check desktop dependencies and validate native prerequisites |
-| `npm run dev` · `npm run dev:web` | Vite web app on `localhost:5173` |
-| `npm run dev:desktop` · `npm run dev:electron` | Vite + Electron desktop app |
-| `npm run build` · `npm run build:web` | Type check + production web build |
+| `npm run dev` · `npm run dev:desktop` · `npm run dev:electron` | Launch Electron with Vite |
+| `npm run build` · `npm run build:desktop` · `npm run build:electron` | Build the renderer, Rust bridge, Electron main process and preload |
+| `npm run build:renderer` | Type check and bundle the renderer without compiling native code |
+| `npm run build:electron:main` | Build the Rust bridge, Electron main process and preload |
 | `npm run build:rust` | Build and copy the Rust local bridge into `dist-rust/` |
-| `npm run build:desktop` · `npm run build:electron` | Web build + Rust bridge + compile Electron main process |
 | `npm run dist` | Package the desktop app into `release/` |
 | `npm run dist:mac` | Package the Apple Silicon macOS DMG and ZIP |
 | `npm run dist:win` | Package the Windows x64 NSIS installer (`LIBTORCH` required) |
 | `npm run dist:signed:mac` | Build a Developer ID-signed, hardened, notarized macOS release; requires Electron Builder signing and Apple credentials |
 | `npm run dist:signed:win` | Build a signed Windows NSIS release; requires LibTorch plus Windows signing credentials |
-| `npm run preview` | Preview the production web build locally |
 | `npm run lint` | ESLint |
 | `npm run lint:rust` | Clippy over the Rust local bridge with warnings denied; required by CI for Rust changes and needs the native build prerequisites |
 | `npm run typecheck` | TypeScript check across renderer, build tooling, and Electron main/tests |

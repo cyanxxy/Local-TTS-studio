@@ -130,8 +130,8 @@ describe("index.css first paint (U7)", () => {
     expect(firstPaint).toMatch(/color-scheme: dark/);
   });
 
-  it.each(["index.html", "desktop.html"])("%s lets the browser canvas follow the OS before CSS loads", (entry) => {
-    expect(readFileSync(entry, "utf8")).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
+  it("lets the desktop canvas follow the OS before CSS loads", () => {
+    expect(readFileSync("desktop.html", "utf8")).toMatch(/<meta name="color-scheme" content="light dark" \/>/);
   });
 });
 

@@ -1,7 +1,5 @@
 import {
-  getDefaultQwen3Profile,
   getQwen3Profile,
-  getQwen3Profiles,
   QWEN3_DEFAULT_SPEAKER,
   QWEN3_LANGUAGES,
   QWEN3_SPEAKER_NATIVE_LANGUAGES,
@@ -35,14 +33,6 @@ export const QWEN3_LANGUAGE_OPTIONS: LocalRuntimeOption[] = QWEN3_LANGUAGES.map(
   value: language,
   label: language,
 }));
-
-export function getDefaultQwen3Model(platform: string | undefined, arch: string | undefined): string {
-  return getDefaultQwen3Profile(platform, arch).repo;
-}
-
-export function getQwen3Options(platform: string | undefined, arch: string | undefined): LocalRuntimeOption[] {
-  return getQwen3Profiles(platform, arch).map((profile) => ({ value: profile.repo, label: profile.label }));
-}
 
 export function qwen3UsesVoiceClone(model: string): boolean {
   return model.includes("-Base");

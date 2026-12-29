@@ -1,5 +1,5 @@
 /**
- * Render counts on the hot paths of the real web app: the session, the engine
+ * Render counts on the hot paths of the Electron renderer: the session, the engine
  * orchestrator, the model loader, the player and the Reader library all run
  * for real; only the browser boundaries (Worker, AudioContext,
  * requestAnimationFrame) are faked. Key subtrees are wrapped so the test can
@@ -81,7 +81,7 @@ vi.mock("../components/reader/ReaderParagraph", probe.wrapModule(["ReaderParagra
 // The OS media session has its own tests; jsdom has no mediaSession.
 vi.mock("../hooks/useReaderMediaSession", () => ({ useReaderMediaSession: vi.fn() }));
 
-import WebApp from "../apps/web/WebApp";
+import { SynthesisApp } from "./SynthesisApp";
 
 class MockWorker extends EventTarget {
   static instances: MockWorker[] = [];
@@ -217,7 +217,7 @@ function kokoroWorker(): MockWorker {
 }
 
 async function mountApp() {
-  render(<WebApp />);
+  render(<SynthesisApp />);
   await waitFor(() => expect(kokoroWorker().posted.some((message) => message.type === "LOAD")).toBe(true));
 }
 
@@ -373,7 +373,7 @@ describe("render stability: Studio", () => {
 describe("render stability: Reader", () => {
   async function openReader() {
     localStorage.setItem("tts-app-state-v2", JSON.stringify({ model: "kokoro", text: BOOK, quality: 5 }));
-    window.history.replaceState(null, "", "/reader");
+    window.history.replaceState(null, "", "/desktop/reader");
     await mountApp();
     await settle();
     await waitFor(() => expect(document.querySelectorAll("p[data-block-start]").length).toBeGreaterThan(0));

@@ -1,5 +1,5 @@
-import { CLONE_TARGET_ENGINE, voicePresetFromRecord } from "./store";
-import type { VoiceCloneTarget, VoicePreset, VoiceRecord } from "./types";
+import { voicePresetFromRecord } from "./store";
+import type { VoicePreset, VoiceRecord } from "./types";
 import { ENGINE_REGISTRY, engineVoices, type EngineId } from "../../models/registry";
 
 /**
@@ -61,13 +61,14 @@ export function engineVoiceKey(engineId: string, voiceId: string): string {
   return `engine:${engineId}:${voiceId}`;
 }
 
-/** Every built-in voice of every registered engine that lists voices. */
+/** Built-in voices available in the desktop app. */
 export function buildEngineCatalog(
   runtimeVoices: RuntimeVoiceMap = {},
   favorites: ReadonlySet<string> = new Set(),
 ): CatalogVoice[] {
   const catalog: CatalogVoice[] = [];
   for (const engine of ENGINE_REGISTRY) {
+    if (engine.picker === null) continue;
     const voices = engineVoices(engine.id as EngineId, { runtimeVoices: runtimeVoices[engine.id] });
     for (const voice of voices) {
       const key = engineVoiceKey(engine.id, voice.id);
@@ -201,11 +202,6 @@ export function catalogFacets(voices: readonly CatalogVoice[]): CatalogFacets {
     engines: [...engines].map(([id, label]) => ({ id, label })),
     languages: [...languages].sort((a, b) => a.localeCompare(b)),
   };
-}
-
-/** Whether a clone target renders through an engine the app can preview here. */
-export function cloneTargetEngine(target: VoiceCloneTarget): string {
-  return CLONE_TARGET_ENGINE[target];
 }
 
 /**

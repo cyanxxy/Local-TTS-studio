@@ -30,7 +30,6 @@ export function engineVoiceSelection(
     case "piper":
     case "chatterbox":
       return { voice: settings[engine].voice };
-    case "supertonic":
     case "supertonic3":
       return { voice: settings[engine].voice, language: settings[engine].language };
     case "qwen3":

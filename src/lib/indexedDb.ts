@@ -23,7 +23,7 @@ export interface OpenVersionedDatabaseOptions {
   unsupportedMessage: string;
   /**
    * Shown when a newer build already upgraded the database past this build's
-   * latest migration (a downgrade, or a stale cached web app).
+   * latest migration (for example, after a downgrade).
    */
   newerVersionMessage?: string;
 }

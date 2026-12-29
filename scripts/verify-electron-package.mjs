@@ -23,7 +23,7 @@ function verifyArchive(archivePath) {
   }
   const entries = asar.listPackage(archivePath);
   const unexpected = entries.filter((entry) => {
-    // asar builds entries with path.join, so a Windows host reports "\dist\index.html".
+    // asar builds entries with path.join, so a Windows host reports "\dist\desktop.html".
     const top = entry.split(/[\\/]/).filter(Boolean)[0];
     return top && !ALLOWED_TOP_LEVEL.has(top);
   });

@@ -57,6 +57,7 @@ describe("modelCache", () => {
     }));
     const deleteCache = vi.fn(async () => true);
     vi.stubGlobal("caches", {
+      has: async () => true,
       keys: vi.fn(async () => ["transformers-cache", "kokoro-voices"]),
       open,
       delete: deleteCache,
@@ -116,6 +117,7 @@ describe("modelCache", () => {
     const kokoro = new Request("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/model.onnx");
     const cacheDelete = vi.fn(async () => true);
     vi.stubGlobal("caches", {
+      has: async () => true,
       keys: vi.fn(async () => ["transformers-cache"]),
       open: vi.fn(async () => ({ keys: vi.fn(async () => [chatterbox, voice, kokoro]), delete: cacheDelete })),
     });
@@ -146,6 +148,7 @@ describe("modelCache", () => {
     }));
     const deleteCache = vi.fn(async (key: string) => key === "kokoro-voices");
     vi.stubGlobal("caches", {
+      has: async () => true,
       keys: vi.fn(async () => ["transformers-cache", "kokoro-voices"]),
       open,
       delete: deleteCache,

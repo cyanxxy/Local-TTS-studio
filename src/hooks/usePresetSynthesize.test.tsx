@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SynthesisSessionContext } from "../shared/synthesisSessionContext";
 import type { SynthesisSession } from "../shared/useSynthesisSessionState";
-import { usePresetSynthesize } from "./usePresetSynthesize";
+import { usePresetVoiceEngine } from "./usePresetSynthesize";
 
 vi.mock("../contexts/Qwen3RuntimeContext", () => ({
   useQwen3Runtime: () => ({ profiles: [], setup: null }),
@@ -28,7 +28,7 @@ describe("usePresetSynthesize", () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <SynthesisSessionContext.Provider value={current}>{children}</SynthesisSessionContext.Provider>
     );
-    const { result, rerender } = renderHook(() => usePresetSynthesize(), { wrapper });
+    const { result, rerender } = renderHook(() => usePresetVoiceEngine().synthesize, { wrapper });
     const first = result.current;
 
     current = sessionWith(synthesize, 1.4);

@@ -7,7 +7,6 @@ import type { ParadeeSettings } from "../models/paradee";
 import type { PiperSettings } from "../models/piper";
 import type { Qwen3LiveSettings } from "../models/qwen3";
 import type { SurfaceEngineId } from "../models/registry";
-import type { SupertonicSettings } from "../models/supertonic";
 import type { Supertonic3Settings } from "../models/supertonic3";
 
 /** The fields every surface reads off whichever runtime is currently driving it. */
@@ -33,7 +32,6 @@ export interface Qwen3SynthesisSettings extends Qwen3LiveSettings {
 /** The voice and engine settings one synthesize request is rendered with, per engine. */
 export interface EngineSynthesisSettings {
   kokoro: KokoroSettings;
-  supertonic: SupertonicSettings;
   kitten: KittenSettings;
   paradee: ParadeeSettings;
   piper: PiperSettings;

@@ -1,3 +1,5 @@
+import { useModelLoader } from "./useModelLoader";
+import { BROWSER_WORKER_FACTORIES } from "./browserWorkers";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UseAudioPlayerReturn } from "./useAudioPlayer";
@@ -23,6 +25,13 @@ const ttsState = vi.hoisted(() => ({
 vi.mock("./useTTS", () => ({ useTTS: () => ttsState }));
 
 class FakeWorker extends EventTarget {
+  onmessage?: (event: Event) => void;
+
+  constructor() {
+    super();
+    this.addEventListener("message", (event) => this.onmessage?.(event));
+  }
+
   postMessage = vi.fn();
   terminate = vi.fn();
 }
@@ -38,7 +47,6 @@ function createPlayer() {
 }
 
 const baseOptions = {
-  available: true,
   active: true,
   text: "Enough text to generate speech.",
   voice: "M1",
@@ -46,6 +54,18 @@ const baseOptions = {
   generationSettings: { speed: 1, quality: 5 },
   setShowPlayer: vi.fn(),
 };
+
+function useRuntime(options: Omit<Parameters<typeof useSupertonic3Runtime>[0], "loader"> & {
+  createWorker: () => Worker;
+  retain?: boolean;
+}) {
+  vi.spyOn(BROWSER_WORKER_FACTORIES, "supertonic3").mockImplementation(options.createWorker);
+  const loader = useModelLoader("supertonic3", {
+    active: options.active,
+    retainedModels: options.retain ? ["supertonic3"] : [],
+  });
+  return useSupertonic3Runtime({ ...options, loader });
+}
 
 describe("useSupertonic3Runtime", () => {
   beforeEach(() => {
@@ -57,6 +77,7 @@ describe("useSupertonic3Runtime", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -64,7 +85,7 @@ describe("useSupertonic3Runtime", () => {
     const worker = new FakeWorker();
     const player = createPlayer();
     const { result, rerender } = renderHook(
-      (props: { active: boolean }) => useSupertonic3Runtime({
+      (props: { active: boolean }) => useRuntime({
         ...baseOptions,
         active: props.active,
         createWorker: () => worker as unknown as Worker,
@@ -75,7 +96,7 @@ describe("useSupertonic3Runtime", () => {
 
     expect(player.endStream).not.toHaveBeenCalled();
     rerender({ active: true });
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
+    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" })));
     act(() => worker.dispatchEvent(new MessageEvent("message", {
       data: { type: "READY", voices: ["M1"], backend: "wasm" },
     })));
@@ -98,7 +119,7 @@ describe("useSupertonic3Runtime", () => {
     const createWorker = vi.fn<() => Worker>()
       .mockImplementationOnce(() => { throw new Error("worker unavailable"); })
       .mockImplementationOnce(() => worker as unknown as Worker);
-    const { result } = renderHook(() => useSupertonic3Runtime({
+    const { result } = renderHook(() => useRuntime({
       ...baseOptions,
       createWorker,
       player: createPlayer(),
@@ -108,7 +129,7 @@ describe("useSupertonic3Runtime", () => {
     act(() => result.current.retryLoad());
 
     await waitFor(() => expect(createWorker).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
+    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" })));
   });
 
   it("recreates a worker that throws while loading", async () => {
@@ -118,7 +139,7 @@ describe("useSupertonic3Runtime", () => {
     const createWorker = vi.fn<() => Worker>()
       .mockReturnValueOnce(failedWorker as unknown as Worker)
       .mockReturnValueOnce(replacementWorker as unknown as Worker);
-    const { result } = renderHook(() => useSupertonic3Runtime({
+    const { result } = renderHook(() => useRuntime({
       ...baseOptions,
       createWorker,
       player: createPlayer(),
@@ -130,7 +151,7 @@ describe("useSupertonic3Runtime", () => {
     await waitFor(() => expect(createWorker).toHaveBeenCalledTimes(2));
     expect(failedWorker.terminate).toHaveBeenCalledOnce();
     await waitFor(() => expect(replacementWorker.postMessage)
-      .toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
+      .toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" })));
   });
 
   it("does not finish its stream after the runtime becomes inactive", async () => {
@@ -138,7 +159,7 @@ describe("useSupertonic3Runtime", () => {
     const player = createPlayer();
     const createWorker = () => worker as unknown as Worker;
     const { result, rerender } = renderHook(
-      (props: { active: boolean }) => useSupertonic3Runtime({
+      (props: { active: boolean }) => useRuntime({
         ...baseOptions,
         active: props.active,
         createWorker,
@@ -146,7 +167,7 @@ describe("useSupertonic3Runtime", () => {
       }),
       { initialProps: { active: true } },
     );
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
+    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" })));
     act(() => worker.dispatchEvent(new MessageEvent("message", {
       data: { type: "READY", voices: ["M1"], backend: "wasm" },
     })));
@@ -170,7 +191,7 @@ describe("useSupertonic3Runtime", () => {
       return worker as unknown as Worker;
     });
     const { result, rerender } = renderHook(
-      (props: { active: boolean }) => useSupertonic3Runtime({
+      (props: { active: boolean }) => useRuntime({
         ...baseOptions,
         active: props.active,
         createWorker,
@@ -198,7 +219,7 @@ describe("useSupertonic3Runtime", () => {
       await Promise.resolve();
     });
     expect(workers).toHaveLength(2);
-    expect(workers[1].postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false });
+    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" }));
   });
 
   it("keeps a loaded worker while another surface still selects Supertonic 3", async () => {
@@ -206,7 +227,7 @@ describe("useSupertonic3Runtime", () => {
     const worker = new FakeWorker();
     const createWorker = () => worker as unknown as Worker;
     const { result, rerender } = renderHook(
-      (props: { active: boolean; retain: boolean }) => useSupertonic3Runtime({
+      (props: { active: boolean; retain: boolean }) => useRuntime({
         ...baseOptions,
         active: props.active,
         retain: props.retain,
@@ -235,10 +256,10 @@ describe("useSupertonic3Runtime", () => {
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
-  it("retries a failed load once for a request, then rejects it with the failure", async () => {
+  it("rejects a request when its held worker fails to load", async () => {
     const worker = new FakeWorker();
     const createWorker = () => worker as unknown as Worker;
-    const { result } = renderHook(() => useSupertonic3Runtime({
+    const { result } = renderHook(() => useRuntime({
       ...baseOptions,
       active: false,
       createWorker,
@@ -260,9 +281,8 @@ describe("useSupertonic3Runtime", () => {
       }
     })();
 
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
-    failLoad("offline");
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" })));
+
     failLoad("still offline");
     await request;
 
@@ -277,7 +297,7 @@ describe("useSupertonic3Runtime", () => {
       return worker as unknown as Worker;
     });
     const player = createPlayer();
-    const view = renderHook(() => useSupertonic3Runtime({ ...baseOptions, createWorker, player }));
+    const view = renderHook(() => useRuntime({ ...baseOptions, createWorker, player }));
     act(() => workers[0].dispatchEvent(new MessageEvent("message", {
       data: { type: "READY", voices: ["M1"], backend: "wasm" },
     })));
@@ -288,7 +308,7 @@ describe("useSupertonic3Runtime", () => {
     const { result, rerender } = (() => {
       const worker = new FakeWorker();
       const view = renderHook(
-        (props: { seed: number | null }) => useSupertonic3Runtime({
+        (props: { seed: number | null }) => useRuntime({
           ...baseOptions,
           seed: props.seed,
           createWorker: () => worker as unknown as Worker,
@@ -376,7 +396,7 @@ describe("useSupertonic3Runtime", () => {
     expect(ttsState.cancel).toHaveBeenCalledOnce();
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     await waitFor(() => expect(workers).toHaveLength(2));
-    expect(workers[1].postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false });
+    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" }));
   });
 
   it("starts a replacement worker for a synthesize hold after the held worker is replaced", async () => {
@@ -386,7 +406,7 @@ describe("useSupertonic3Runtime", () => {
       workers.push(worker);
       return worker as unknown as Worker;
     });
-    const { result } = renderHook(() => useSupertonic3Runtime({
+    const { result } = renderHook(() => useRuntime({
       ...baseOptions,
       active: false,
       createWorker,
@@ -415,11 +435,10 @@ describe("useSupertonic3Runtime", () => {
     ttsState.isGenerating = true;
     act(() => result.current.handleStop());
     const onUnresponsive = ttsState.abort.mock.calls[0][0] as (worker: Worker) => void;
-    act(() => onUnresponsive(workers[0] as unknown as Worker));
+    await act(async () => { onUnresponsive(workers[0] as unknown as Worker); await request; });
 
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     await waitFor(() => expect(workers).toHaveLength(2));
-    expect(workers[1].postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false });
-    await request;
+    expect(workers[1].postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "LOAD" }));
   });
 });

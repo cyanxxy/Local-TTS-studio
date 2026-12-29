@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FolderOpen, RefreshCw, Trash2 } from "lucide-react";
 import { clearModelCacheForModel, getModelCacheBytes } from "../lib/modelCache";
-import { BROWSER_ENGINE_IDS, ENGINE_REGISTRY, getEngine, type RustBridgeEngineId } from "../models/registry";
+import { WORKER_ENGINE_IDS, ENGINE_REGISTRY, getEngine, type RustBridgeEngineId } from "../models/registry";
 import { formatBytes } from "./localRuntime/utils";
 
 interface StorageItem {
@@ -22,9 +22,9 @@ function errorMessage(cause: unknown): string {
 }
 
 /** Every place the desktop app keeps downloads and cached audio, with what each one takes. */
-function storageItems(): Array<Omit<StorageItem, "bytes"> & { measure: () => Promise<number> }> {
+function storageItems(): Array<Omit<StorageItem, "bytes"> & { measure: () => Promise<number | null> }> {
   const electron = window.electron;
-  const items: Array<Omit<StorageItem, "bytes"> & { measure: () => Promise<number> }> = [];
+  const items: Array<Omit<StorageItem, "bytes"> & { measure: () => Promise<number | null> }> = [];
 
   const localTts = electron?.localTts;
   if (localTts) {
@@ -50,8 +50,7 @@ function storageItems(): Array<Omit<StorageItem, "bytes"> & { measure: () => Pro
     });
   }
 
-  // Supertonic 3 runs in the renderer like the browser engines, but only on desktop.
-  for (const model of [...BROWSER_ENGINE_IDS, ...(electron ? ["supertonic3" as const] : [])]) {
+  for (const model of WORKER_ENGINE_IDS) {
     items.push({
       id: model,
       label: getEngine(model).label,
@@ -61,8 +60,17 @@ function storageItems(): Array<Omit<StorageItem, "bytes"> & { measure: () => Pro
     });
   }
 
+  // Older profiles may still have the retired engine's downloads.
+  items.push({
+    id: "supertonic",
+    label: "Supertonic 2 (legacy)",
+    detail: "Older model files",
+    measure: () => getModelCacheBytes("supertonic"),
+    clear: () => clearModelCacheForModel("supertonic"),
+  });
+
   const readerLibrary = electron?.readerLibrary;
-  if (readerLibrary?.getAudioUsage && readerLibrary.clearAudio) {
+  if (readerLibrary) {
     const { getAudioUsage, clearAudio } = readerLibrary;
     items.push({
       id: "reader-audio",
@@ -147,6 +155,7 @@ export function StorageSettings() {
     }
   };
 
+  const partial = sources.some((source) => sizes[source.id] === null);
   const total = sources.reduce((sum, source) => sum + (sizes[source.id] ?? 0), 0);
   const canReveal = Boolean(window.electron?.storage);
 
@@ -156,7 +165,7 @@ export function StorageSettings() {
         <div>
           <p className="text-sm text-text-muted">Total on this device</p>
           <p className="font-display text-2xl font-semibold text-text-primary" aria-live="polite">
-            {formatBytes(total)}
+            {measuring ? "Measuring…" : partial ? "At least " + formatBytes(total) : formatBytes(total)}
           </p>
         </div>
         <div className="flex gap-2">
@@ -186,6 +195,7 @@ export function StorageSettings() {
         {sources.map((source) => {
           const bytes = sizes[source.id];
           const empty = bytes === 0;
+          if (source.id === "supertonic" && (bytes === undefined || empty)) return null;
           const working = busy === source.id;
           return (
             <li key={source.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
@@ -223,7 +233,7 @@ export function StorageSettings() {
                   type="button"
                   aria-label={`Delete ${source.label}`}
                   onClick={() => setConfirming(source.id)}
-                  disabled={working || busy !== null || !bytes}
+                  disabled={busy !== null || bytes === undefined || empty}
                   className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-text-muted transition-colors hover:bg-text-primary/[0.07] hover:text-danger disabled:pointer-events-none disabled:opacity-40"
                 >
                   <Trash2 size={13} /> {working ? "Deleting…" : "Delete"}

@@ -1,10 +1,11 @@
+import { INITIAL_MODEL_STATE } from "../constants";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import { BROWSER_ENGINE_IDS, ENGINES, type BrowserEngineId } from "../models/registry";
+import { WORKER_ENGINE_IDS, ENGINES, type WorkerEngineId } from "../models/registry";
 import type { ModelState, WorkerOutMessage } from "../types";
 import { BROWSER_WORKER_FACTORIES } from "./browserWorkers";
 import { workerEventMessage } from "./workerGeneration";
 
-type EngineRecord<T> = { readonly [Id in BrowserEngineId]: T };
+type EngineRecord<T> = { readonly [Id in WorkerEngineId]: T };
 
 /** A live worker together with what callers may need to know about it. */
 export interface BrowserWorkerLease {
@@ -27,42 +28,30 @@ export interface UseModelLoaderReturn {
   /** Voice ids each loaded model reported; empty until it has loaded. */
   voices: EngineRecord<string[]>;
   /** The engine's current worker, or null while it is not resident. */
-  getWorker: (model: BrowserEngineId) => Worker | null;
-  getWorkerLease: (model: BrowserEngineId) => BrowserWorkerLease | null;
+  getWorker: (model: WorkerEngineId) => Worker | null;
+  getWorkerLease: (model: WorkerEngineId) => BrowserWorkerLease | null;
   /**
    * Resolves with the engine's worker once its model has loaded, starting the
    * worker and the load when needed, whichever engine is selected. The worker
    * stays resident until `release`. Rejects when the model cannot load, the
    * browser cannot run the engine, the pool unmounts, or `signal` aborts.
    */
-  acquireWorker: (model: BrowserEngineId, signal: AbortSignal) => Promise<AcquiredBrowserWorker>;
-  hardRestartModel: (model: BrowserEngineId) => void;
-  loadModel: (model: BrowserEngineId) => void;
-  reloadModel: (model: BrowserEngineId) => void;
+  acquireWorker: (model: WorkerEngineId, signal: AbortSignal) => Promise<AcquiredBrowserWorker>;
+  hardRestartModel: (model: WorkerEngineId) => void;
+  loadModel: (model: WorkerEngineId) => void;
+  reloadModel: (model: WorkerEngineId) => void;
 }
 
 export interface UseModelLoaderOptions {
   /** A visible surface runs the browser model: its worker starts and its model loads. */
   active?: boolean;
-  /**
-   * Some surface still selects the browser model. Its resident worker then
-   * stays loaded while no visible surface uses it, instead of being evicted
-   * after the idle grace period. `active` implies it.
-   */
-  retain?: boolean;
-  /** Passed to an engine's worker when it loads, e.g. the Supertonic 2 voice to warm. */
-  preferredVoices?: Partial<Record<BrowserEngineId, string>>;
+  /** Loaded engines selected on either surface stay resident while off screen. */
+  retainedModels?: readonly WorkerEngineId[];
+  /** A Kitten voice selects the model size, a Piper voice selects the download. */
+  preferredVoices?: Partial<Record<WorkerEngineId, string>>;
   debugProfiling?: boolean;
-  supportedModels?: readonly BrowserEngineId[];
+  supportedModels?: readonly WorkerEngineId[];
 }
-
-const INITIAL_MODEL_STATE: ModelState = {
-  ready: false,
-  loading: false,
-  downloadProgress: 0,
-  error: null,
-  backend: null,
-};
 
 const NO_VOICES: string[] = [];
 
@@ -86,26 +75,26 @@ interface PoolEntry {
 type PoolState = EngineRecord<PoolEntry>;
 
 type PoolAction =
-  | { type: "reside"; model: BrowserEngineId }
-  | { type: "hold"; model: BrowserEngineId }
-  | { type: "release"; model: BrowserEngineId }
-  | { type: "state"; model: BrowserEngineId; update: (state: ModelState) => ModelState }
-  | { type: "ready"; model: BrowserEngineId; state: ModelState; voices?: string[] }
+  | { type: "reside"; model: WorkerEngineId }
+  | { type: "hold"; model: WorkerEngineId }
+  | { type: "release"; model: WorkerEngineId }
+  | { type: "state"; model: WorkerEngineId; update: (state: ModelState) => ModelState }
+  | { type: "ready"; model: WorkerEngineId; state: ModelState; voices?: string[] }
   /**
    * The worker is gone: start a fresh one (`respawn`), or leave the engine
    * unloaded. A held engine always comes back.
    */
-  | { type: "restart"; model: BrowserEngineId; respawn: boolean; forgetVoices: boolean };
+  | { type: "restart"; model: WorkerEngineId; respawn: boolean; forgetVoices: boolean };
 
 function clampPercent(percent: number): number {
   return Math.max(0, Math.min(100, percent));
 }
 
-function mapEngines<T>(map: (model: BrowserEngineId) => T): EngineRecord<T> {
-  return Object.fromEntries(BROWSER_ENGINE_IDS.map((model) => [model, map(model)])) as EngineRecord<T>;
+function mapEngines<T>(map: (model: WorkerEngineId) => T): EngineRecord<T> {
+  return Object.fromEntries(WORKER_ENGINE_IDS.map((model) => [model, map(model)])) as EngineRecord<T>;
 }
 
-function initialPool(resident: BrowserEngineId | null): PoolState {
+function initialPool(resident: WorkerEngineId | null): PoolState {
   return mapEngines((model) => ({
     resident: model === resident,
     revision: 0,
@@ -163,27 +152,39 @@ interface Lease extends BrowserWorkerLease {
   failure: string | null;
 }
 
+function stopWorker(lease: Lease) {
+  if (lease.lifetime.aborted) return;
+  lease.worker.onmessage = null;
+  lease.worker.onerror = null;
+  lease.worker.onmessageerror = null;
+  lease.worker.terminate();
+  lease.retire.abort();
+}
+
 /**
- * The browser engines' module workers, one per registry engine with
- * `picker: "browser"`.
+ * The pool holds one module worker per available renderer engine.
  *
  * Only the selected engine's worker starts, and only once a visible surface
  * runs it (or `acquireWorker` asks for an engine). Every other worker is
  * evicted after `BROWSER_MODEL_IDLE_EVICT_MS`, and so is the selected one when
- * no surface selects the browser model any more (`retain`), so model
+ * no surface selects the browser model any more (`retainedModels`), so model
  * allocations never outlive their use by long.
  */
 export function useModelLoader(
-  activeModel: BrowserEngineId,
+  activeModel: WorkerEngineId,
   {
     active = true,
-    retain = false,
+    retainedModels = [],
     preferredVoices,
     debugProfiling = false,
-    supportedModels = BROWSER_ENGINE_IDS,
+    supportedModels = WORKER_ENGINE_IDS,
   }: UseModelLoaderOptions = {},
 ): UseModelLoaderReturn {
-  const supportsActive = supportedModels.includes(activeModel);
+  const isSupported = useCallback(
+    (model: WorkerEngineId) => Object.hasOwn(BROWSER_WORKER_FACTORIES, model) && supportedModels.includes(model),
+    [supportedModels],
+  );
+  const supportsActive = isSupported(activeModel);
   const [pool, dispatch] = useReducer(
     poolReducer,
     active && supportsActive ? activeModel : null,
@@ -195,62 +196,58 @@ export function useModelLoader(
     dispatch({ type: "reside", model: activeModel });
   }
 
-  const leasesRef = useRef(new Map<BrowserEngineId, Lease>());
-  const loadRequestedRef = useRef(new Set<BrowserEngineId>());
+  const leasesRef = useRef(new Map<WorkerEngineId, Lease>());
+  const loadRequestedRef = useRef(new Set<WorkerEngineId>());
   // The last revision each engine had a worker constructed (or attempted) for.
-  const spawnedRevisionRef = useRef(new Map<BrowserEngineId, number>());
+  const spawnedRevisionRef = useRef(new Map<WorkerEngineId, number>());
   // Why an engine's latest worker could not be constructed, until one is.
-  const spawnFailuresRef = useRef(new Map<BrowserEngineId, string>());
-  const evictionTimersRef = useRef(new Map<BrowserEngineId, number>());
+  const spawnFailuresRef = useRef(new Map<WorkerEngineId, string>());
+  const evictionTimersRef = useRef(new Map<WorkerEngineId, number>());
   // Wakes pending `acquireWorker` calls whenever a lease changes.
   const listenersRef = useRef(new Set<() => void>());
   const disposedRef = useRef(false);
   const activeModelRef = useRef(activeModel);
+  const supportedRef = useRef(supportedModels);
   const activeRef = useRef(active);
   const preferredVoicesRef = useRef(preferredVoices);
   const debugProfilingRef = useRef(debugProfiling);
-  const supportedKey = supportedModels.join(",");
 
   useEffect(() => {
+    supportedRef.current = supportedModels;
     activeModelRef.current = activeModel;
     activeRef.current = active;
     preferredVoicesRef.current = preferredVoices;
     debugProfilingRef.current = debugProfiling;
-  }, [active, activeModel, debugProfiling, preferredVoices]);
-
-  const isSupported = useCallback(
-    (model: BrowserEngineId) => supportedKey.split(",").includes(model),
-    [supportedKey],
-  );
+  }, [active, activeModel, debugProfiling, preferredVoices, supportedModels]);
 
   const notify = useCallback(() => {
     for (const listener of [...listenersRef.current]) listener();
   }, []);
 
   /** Terminates the engine's worker, if any, and fails whatever was waiting on it. */
-  const retireWorker = useCallback((model: BrowserEngineId) => {
+  const retireWorker = useCallback((model: WorkerEngineId) => {
     loadRequestedRef.current.delete(model);
     const lease = leasesRef.current.get(model);
     if (!lease) return;
     leasesRef.current.delete(model);
-    lease.worker.onmessage = null;
-    lease.worker.onerror = null;
-    lease.worker.onmessageerror = null;
-    lease.worker.terminate();
-    lease.retire.abort();
+    stopWorker(lease);
     notify();
   }, [notify]);
 
   /** The selected engine comes straight back while a visible surface runs it. */
   const shouldRespawn = useCallback(
-    (model: BrowserEngineId) => activeRef.current && activeModelRef.current === model,
+    (model: WorkerEngineId) => activeRef.current && activeModelRef.current === model,
     [],
   );
 
-  const setLoadFailure = useCallback((model: BrowserEngineId, message: string) => {
+  const setLoadFailure = useCallback((model: WorkerEngineId, message: string, crashed = false) => {
     loadRequestedRef.current.delete(model);
     const lease = leasesRef.current.get(model);
-    if (lease) lease.failure = message;
+    if (lease) {
+      lease.ready = false;
+      lease.failure = message;
+      if (crashed) stopWorker(lease);
+    }
     dispatch({
       type: "state",
       model,
@@ -259,12 +256,12 @@ export function useModelLoader(
     notify();
   }, [notify]);
 
-  const hardRestartModel = useCallback((model: BrowserEngineId) => {
+  const hardRestartModel = useCallback((model: WorkerEngineId) => {
     retireWorker(model);
     dispatch({ type: "restart", model, respawn: shouldRespawn(model), forgetVoices: true });
   }, [retireWorker, shouldRespawn]);
 
-  const handleMessage = useCallback((model: BrowserEngineId, worker: Worker, message: WorkerOutMessage) => {
+  const handleMessage = useCallback((model: WorkerEngineId, worker: Worker, message: WorkerOutMessage) => {
     const lease = leasesRef.current.get(model);
     if (lease?.worker !== worker) return;
     switch (message.type) {
@@ -310,70 +307,15 @@ export function useModelLoader(
     }
   }, [notify, retireWorker, setLoadFailure, shouldRespawn]);
 
-  // Starts every worker the pool wants and retires every one it no longer
-  // does. Diffing against the live leases keeps each worker for exactly as
-  // long as its engine stays resident at the same revision.
-  useEffect(() => {
-    const leases = leasesRef.current;
-    for (const model of BROWSER_ENGINE_IDS) {
-      const entry = pool[model];
-      const wanted = entry.resident && isSupported(model);
-      const lease = leases.get(model);
-      if (lease && (!wanted || lease.revision !== entry.revision)) retireWorker(model);
-      if (!wanted || leases.has(model) || entry.revision <= (spawnedRevisionRef.current.get(model) ?? -1)) continue;
-      spawnedRevisionRef.current.set(model, entry.revision);
-
-      let worker: Worker;
-      try {
-        worker = BROWSER_WORKER_FACTORIES[model]();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        spawnFailuresRef.current.set(model, message);
-        queueMicrotask(() => setLoadFailure(model, message));
-        continue;
-      }
-      spawnFailuresRef.current.delete(model);
-      const failure = `${ENGINES[model].label} worker failed.`;
-      worker.onmessage = (event: MessageEvent<WorkerOutMessage>) => handleMessage(model, worker, event.data);
-      worker.onerror = (event) => {
-        if (leases.get(model)?.worker === worker) setLoadFailure(model, workerEventMessage(event, failure));
-      };
-      worker.onmessageerror = (event) => {
-        if (leases.get(model)?.worker === worker) setLoadFailure(model, workerEventMessage(event, failure));
-      };
-      const retire = new AbortController();
-      leases.set(model, {
-        worker,
-        lifetime: retire.signal,
-        ready: false,
-        revision: entry.revision,
-        retire,
-        failure: null,
-      });
-      notify();
-    }
-  }, [handleMessage, isSupported, notify, pool, retireWorker, setLoadFailure]);
-
-  useEffect(() => {
-    const timers = evictionTimersRef.current;
-    const listeners = listenersRef.current;
-    const spawnedRevisions = spawnedRevisionRef.current;
-    disposedRef.current = false;
-    return () => {
-      disposedRef.current = true;
-      for (const timeoutId of timers.values()) window.clearTimeout(timeoutId);
-      timers.clear();
-      for (const model of BROWSER_ENGINE_IDS) retireWorker(model);
-      // Every worker is gone, so a remount (StrictMode replays effects) may
-      // start the current revisions again.
-      spawnedRevisions.clear();
-      for (const listener of [...listeners]) listener();
-    };
-  }, [retireWorker]);
-
-  const startLoad = useCallback((model: BrowserEngineId, forceReload: boolean) => {
+  const startLoad = useCallback((model: WorkerEngineId, forceReload: boolean) => {
     const lease = leasesRef.current.get(model);
     if (!lease || !isSupported(model) || loadRequestedRef.current.has(model)) return;
+    // A worker that crashed can silently discard postMessage. Keep the error
+    // visible until a surface or background request actually needs a retry.
+    if (lease.lifetime.aborted) {
+      hardRestartModel(model);
+      return;
+    }
     if (lease.ready && !forceReload) return;
     loadRequestedRef.current.add(model);
     lease.ready = false;
@@ -398,12 +340,89 @@ export function useModelLoader(
         debugProfiling: debugProfilingRef.current,
       });
     } catch (error) {
-      setLoadFailure(model, error instanceof Error ? error.message : String(error));
+      setLoadFailure(model, error instanceof Error ? error.message : String(error), true);
     }
-  }, [isSupported, setLoadFailure]);
+  }, [hardRestartModel, isSupported, setLoadFailure]);
 
-  const loadModel = useCallback((model: BrowserEngineId) => startLoad(model, false), [startLoad]);
-  const reloadModel = useCallback((model: BrowserEngineId) => startLoad(model, true), [startLoad]);
+  // Starts every worker the pool wants and retires every one it no longer
+  // does. Diffing against the live leases keeps each worker for exactly as
+  // long as its engine stays resident at the same revision.
+  useEffect(() => {
+    const leases = leasesRef.current;
+    for (const model of WORKER_ENGINE_IDS) {
+      const entry = pool[model];
+      // A late WebGPU probe can revoke an already loading or ready model.
+      // Settle all pending acquisitions and forget that worker's revision.
+      if (entry.resident && !isSupported(model)) {
+        retireWorker(model);
+        spawnedRevisionRef.current.delete(model);
+        spawnFailuresRef.current.delete(model);
+        notify();
+        if (entry.holds === 0) dispatch({ type: "restart", model, respawn: false, forgetVoices: true });
+        continue;
+      }
+      const wanted = entry.resident;
+      const lease = leases.get(model);
+      if (lease && (!wanted || lease.revision !== entry.revision)) retireWorker(model);
+      if (!wanted || leases.has(model) || entry.revision <= (spawnedRevisionRef.current.get(model) ?? -1)) continue;
+      spawnedRevisionRef.current.set(model, entry.revision);
+
+      let worker: Worker;
+      try {
+        worker = BROWSER_WORKER_FACTORIES[model]();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        spawnFailuresRef.current.set(model, message);
+        queueMicrotask(() => setLoadFailure(model, message));
+        continue;
+      }
+      spawnFailuresRef.current.delete(model);
+      const failure = `${ENGINES[model].label} worker failed.`;
+      worker.onmessage = (event: MessageEvent<WorkerOutMessage>) => handleMessage(model, worker, event.data);
+      worker.onerror = (event) => {
+        if (leases.get(model)?.worker === worker) setLoadFailure(model, workerEventMessage(event, failure), true);
+      };
+      worker.onmessageerror = (event) => {
+        if (leases.get(model)?.worker === worker) setLoadFailure(model, workerEventMessage(event, failure), true);
+      };
+      const retire = new AbortController();
+      leases.set(model, {
+        worker,
+        lifetime: retire.signal,
+        ready: false,
+        revision: entry.revision,
+        retire,
+        failure: null,
+      });
+      // A replacement may be held by a request whose original acquire
+      // already resolved, so no pending listener remains to start its load.
+      if (!shouldRespawn(model)) startLoad(model, false);
+      notify();
+    }
+  }, [handleMessage, isSupported, notify, pool, retireWorker, setLoadFailure, shouldRespawn, startLoad]);
+
+  useEffect(() => {
+    const timers = evictionTimersRef.current;
+    const listeners = listenersRef.current;
+    const spawnedRevisions = spawnedRevisionRef.current;
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      for (const timeoutId of timers.values()) window.clearTimeout(timeoutId);
+      timers.clear();
+      for (const model of WORKER_ENGINE_IDS) retireWorker(model);
+      // Every worker is gone, so a remount (StrictMode replays effects) may
+      // start the current revisions again.
+      spawnedRevisions.clear();
+      for (const listener of [...listeners]) listener();
+    };
+  }, [retireWorker]);
+
+  const loadModel = useCallback((model: WorkerEngineId) => startLoad(model, false), [startLoad]);
+  const reloadModel = useCallback((model: WorkerEngineId) => {
+    if (!leasesRef.current.has(model)) hardRestartModel(model);
+    else startLoad(model, true);
+  }, [hardRestartModel, startLoad]);
 
   const activeEntry = pool[activeModel];
   // Loads the selected engine once its worker is up. It runs a microtask
@@ -423,9 +442,9 @@ export function useModelLoader(
   // evicts it. A worker that becomes needed again within it keeps running.
   useEffect(() => {
     const timers = evictionTimersRef.current;
-    for (const model of BROWSER_ENGINE_IDS) {
+    for (const model of WORKER_ENGINE_IDS) {
       const entry = pool[model];
-      const needed = !entry.resident || entry.holds > 0 || ((active || retain) && model === activeModel);
+      const needed = !entry.resident || entry.holds > 0 || (active && model === activeModel) || retainedModels.includes(model);
       const timeoutId = timers.get(model);
       if (needed) {
         if (timeoutId !== undefined) window.clearTimeout(timeoutId);
@@ -438,21 +457,22 @@ export function useModelLoader(
         }, BROWSER_MODEL_IDLE_EVICT_MS));
       }
     }
-  }, [active, activeModel, pool, retain, retireWorker]);
+  }, [active, activeModel, pool, retainedModels, retireWorker]);
 
-  const getWorker = useCallback((model: BrowserEngineId) => leasesRef.current.get(model)?.worker ?? null, []);
-  const getWorkerLease = useCallback((model: BrowserEngineId): BrowserWorkerLease | null => (
-    leasesRef.current.get(model) ?? null
-  ), []);
+  const getWorkerLease = useCallback((model: WorkerEngineId): BrowserWorkerLease | null => {
+    const lease = leasesRef.current.get(model);
+    return lease && !lease.lifetime.aborted ? lease : null;
+  }, []);
+  const getWorker = useCallback((model: WorkerEngineId) => getWorkerLease(model)?.worker ?? null, [getWorkerLease]);
 
-  const acquireWorker = useCallback((model: BrowserEngineId, signal: AbortSignal) => (
+  const acquireWorker = useCallback((model: WorkerEngineId, signal: AbortSignal) => (
     new Promise<AcquiredBrowserWorker>((resolve, reject) => {
       if (signal.aborted) {
         reject(signal.reason);
         return;
       }
       if (!isSupported(model) || disposedRef.current) {
-        reject(new Error(`${ENGINES[model].label} is not available in this browser.`));
+        reject(new Error(`${ENGINES[model].label} is not available on this device.`));
         return;
       }
       let held = true;
@@ -477,6 +497,10 @@ export function useModelLoader(
       function check() {
         if (disposedRef.current) {
           fail(new Error(`${ENGINES[model].label} stopped.`));
+          return;
+        }
+        if (!supportedRef.current.includes(model)) {
+          fail(new Error(ENGINES[model].label + " is not available on this device."));
           return;
         }
         const lease = leasesRef.current.get(model);

@@ -1,9 +1,8 @@
 import { StrictMode, type PropsWithChildren } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { installDesktopBridge } from "../lib/readerLibrary.testkit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  clearReaderLibraryForTests,
   listReaderDocuments,
   MAX_READER_AUDIO_MEMORY_CACHE_BYTES,
 } from "../lib/readerLibrary";
@@ -26,20 +25,11 @@ function installFailingDesktopBridge(cause: Error) {
   const saveDocument = vi.fn(async () => {
     throw cause;
   });
-  window.electron = {
-    isElectron: true,
-    readerLibrary: {
-      listDocuments: vi.fn(async () => [seed]),
-      getDocument: vi.fn(async () => seed),
-      saveDocument,
-      deleteDocument: vi.fn(async () => undefined),
-      getActiveDocumentId: vi.fn(async () => seed.id),
-      setActiveDocumentId: vi.fn(async () => undefined),
-      saveAudio: vi.fn(async () => undefined),
-      getAudio: vi.fn(async () => null),
-      deleteAudio: vi.fn(async () => undefined),
-    },
-  };
+  installDesktopBridge({
+    listDocuments: vi.fn(async () => [seed]),
+    saveDocument,
+    getActiveDocumentId: vi.fn(async () => seed.id),
+  });
   return saveDocument;
 }
 
@@ -49,53 +39,38 @@ function installProgressDesktopBridge() {
   const seed = createReaderDocument({ id: "desktop-book", text: "A stored desktop book.", now: 100 });
   const saveDocument = vi.fn<(document: unknown) => Promise<void>>(async () => undefined);
   const saveProgress = vi.fn<(documentId: string, progress: unknown) => Promise<void>>(async () => undefined);
-  window.electron = {
-    isElectron: true,
-    readerLibrary: {
-      listDocuments: vi.fn(async () => [seed]),
-      getDocument: vi.fn(async () => seed),
-      saveDocument,
-      saveProgress,
-      deleteDocument: vi.fn(async () => undefined),
-      getActiveDocumentId: vi.fn(async () => seed.id),
-      setActiveDocumentId: vi.fn(async () => undefined),
-      saveAudio: vi.fn(async () => undefined),
-      getAudio: vi.fn(async () => null),
-      deleteAudio: vi.fn(async () => undefined),
-    },
-  };
+  installDesktopBridge({
+    listDocuments: vi.fn(async () => [seed]),
+    saveDocument,
+    saveProgress,
+    getActiveDocumentId: vi.fn(async () => seed.id),
+  });
   return { saveDocument, saveProgress };
 }
 
 function installDeferredDesktopBridge() {
   const seed = createReaderDocument({ id: "desktop-book", text: "A stored desktop book.", now: 100 });
   const pendingSaves: Array<() => void> = [];
+  const saveProgress = vi.fn(async () => undefined);
   const saveDocument = vi.fn<(document: unknown) => Promise<void>>(
     () => new Promise<void>((resolve) => { pendingSaves.push(resolve); }),
   );
   let flushListener: (() => Promise<void> | void) | null = null;
-  window.electron = {
-    isElectron: true,
-    readerLibrary: {
-      listDocuments: vi.fn(async () => [seed]),
-      getDocument: vi.fn(async () => seed),
-      saveDocument,
-      deleteDocument: vi.fn(async () => undefined),
-      getActiveDocumentId: vi.fn(async () => seed.id),
-      setActiveDocumentId: vi.fn(async () => undefined),
-      saveAudio: vi.fn(async () => undefined),
-      getAudio: vi.fn(async () => null),
-      deleteAudio: vi.fn(async () => undefined),
-      subscribeFlushRequests: (listener) => {
-        flushListener = listener;
-        return () => {
-          if (flushListener === listener) flushListener = null;
-        };
-      },
+  installDesktopBridge({
+    listDocuments: vi.fn(async () => [seed]),
+    saveDocument,
+    saveProgress,
+    getActiveDocumentId: vi.fn(async () => seed.id),
+    subscribeFlushRequests: (listener) => {
+      flushListener = listener;
+      return () => {
+        if (flushListener === listener) flushListener = null;
+      };
     },
-  };
+  });
   return {
     saveDocument,
+    saveProgress,
     requestFlush: () => Promise.resolve(flushListener?.()),
     releaseSaves: () => {
       while (pendingSaves.length > 0) pendingSaves.pop()!();
@@ -122,29 +97,23 @@ function installTwoBookBridge() {
     log.push("audio");
     if (control.holdAudioSaves) await hold();
   });
-  window.electron = {
-    isElectron: true,
-    readerLibrary: {
-      listDocuments: vi.fn(async () => [first, second]),
-      getDocument: vi.fn(async () => first),
-      saveDocument: vi.fn(async (document: unknown) => {
-        log.push(`save:${(document as { id: string }).id}`);
-        if (control.holdDocumentSaves) await hold();
-      }),
-      deleteDocument,
-      getActiveDocumentId: vi.fn(async () => first.id),
-      setActiveDocumentId,
-      saveAudio,
-      getAudio: vi.fn(async () => null),
-      deleteAudio: vi.fn(async () => undefined),
-      subscribeFlushRequests: (listener) => {
-        flushListener = listener;
-        return () => {
-          if (flushListener === listener) flushListener = null;
-        };
-      },
+  installDesktopBridge({
+    listDocuments: vi.fn(async () => [first, second]),
+    saveDocument: vi.fn(async (document: unknown) => {
+      log.push(`save:${(document as { id: string }).id}`);
+      if (control.holdDocumentSaves) await hold();
+    }),
+    deleteDocument,
+    getActiveDocumentId: vi.fn(async () => first.id),
+    setActiveDocumentId,
+    saveAudio,
+    subscribeFlushRequests: (listener) => {
+      flushListener = listener;
+      return () => {
+        if (flushListener === listener) flushListener = null;
+      };
     },
-  };
+  });
   return {
     control,
     log,
@@ -177,11 +146,18 @@ function bookAudio(documentId: string): CachedReaderAudio {
 }
 
 describe("useReaderLibrary", () => {
-  beforeEach(async () => {
+  beforeEach(() => {
+    vi.stubGlobal("indexedDB", undefined);
+    installDesktopBridge();
+  });
+
+  it("warns when the bridge is missing and keeps the text available in memory", async () => {
     delete window.electron;
-    vi.stubGlobal("indexedDB", new IDBFactory());
-    vi.stubGlobal("IDBKeyRange", IDBKeyRange);
-    await clearReaderLibraryForTests();
+    const { result } = renderHook(() => useReaderLibrary("Unsaved script"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toContain("Changes won’t be saved");
+    expect(result.current.activeDocument?.text).toBe("Unsaved script");
+    expect(result.current.persistent).toBe(false);
   });
 
   it("creates only one seed document across the Strict Mode effect replay", async () => {
@@ -336,39 +312,16 @@ describe("useReaderLibrary", () => {
       .toEqual([third.id]));
   });
 
-  it("keeps another tab's annotations when this tab saves its stale copy of the book", async () => {
-    const seed = "Seed text for two tabs. It has two sentences.";
-    const tabA = renderHook(() => useReaderLibrary(seed));
-    await waitFor(() => expect(tabA.result.current.loading).toBe(false));
-    const tabB = renderHook(() => useReaderLibrary(seed));
-    await waitFor(() => expect(tabB.result.current.loading).toBe(false));
-    const id = tabA.result.current.activeDocument!.id;
-    expect(tabB.result.current.activeDocument?.id).toBe(id);
-    const stored = async () => (await listReaderDocuments()).find((document) => document.id === id)!;
-
-    act(() => tabA.result.current.addBookmark({ label: "Tab A mark", textOffset: 5, positionSec: 0 }));
-    await waitFor(async () => expect((await stored()).bookmarks).toHaveLength(1));
-    // Tab B never saw the bookmark, and its note saves the whole book.
-    act(() => tabB.result.current.addNote({ text: "Tab B note", quote: "Seed", textOffset: 0 }));
-    await waitFor(async () => expect((await stored()).notes).toHaveLength(1));
-    expect((await stored()).bookmarks.map((bookmark) => bookmark.label)).toEqual(["Tab A mark"]);
-    // Tab B's copy picks up what it merged.
-    expect(tabB.result.current.activeDocument!.bookmarks.map((bookmark) => bookmark.label)).toEqual(["Tab A mark"]);
-
-    // A deletion in one tab is not undone by the other tab's next save.
-    const [bookmark] = tabA.result.current.activeDocument!.bookmarks;
-    act(() => tabA.result.current.removeBookmark(bookmark.id));
-    await waitFor(async () => expect((await stored()).bookmarks).toHaveLength(0));
-    act(() => tabB.result.current.addNote({ text: "Second note", quote: "two", textOffset: 30 }));
-    await waitFor(async () => expect((await stored()).notes).toHaveLength(2));
-    expect((await stored()).bookmarks).toEqual([]);
-
-    // And tab A's next save keeps both of tab B's notes.
-    act(() => tabA.result.current.addHighlight({ start: 0, end: 4, color: "yellow" }));
-    await waitFor(async () => expect((await stored()).highlights).toHaveLength(1));
-    expect((await stored()).notes.map((note) => note.text)).toEqual(["Tab B note", "Second note"]);
-    tabA.unmount();
-    tabB.unmount();
+  it("keeps a bookmark and a note across two ordered saves", async () => {
+    const { result } = renderHook(() => useReaderLibrary("Seed text with two sentences. Another sentence."));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.addBookmark({ label: "Mark", textOffset: 5, positionSec: 0 }));
+    act(() => result.current.addNote({ text: "Note", quote: "Seed", textOffset: 0 }));
+    await waitFor(async () => {
+      const [stored] = await listReaderDocuments();
+      expect(stored.bookmarks[0]?.label).toBe("Mark");
+      expect(stored.notes[0]?.text).toBe("Note");
+    });
   });
 
   it("moves highlights with their words when the text is edited", async () => {
@@ -503,6 +456,30 @@ describe("useReaderLibrary", () => {
       }
     });
 
+    it("saves on native hide and keeps editing after a cancelled Windows sign-out", async () => {
+      const { saveDocument, saveProgress } = installProgressDesktopBridge();
+      let checkpoint!: (reason: "hidden" | "session-end") => void;
+      const unsubscribe = vi.fn();
+      window.electron!.subscribeReaderCheckpoint = (listener) => {
+        checkpoint = listener;
+        return unsubscribe;
+      };
+      const { result, unmount } = renderHook(() => useReaderLibrary("Ignored seed text."));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      saveDocument.mockClear();
+      act(() => result.current.updateProgress({ positionSec: 8, totalDurationSec: 9, textOffset: 5 }));
+      act(() => { checkpoint("hidden"); checkpoint("hidden"); });
+      expect(saveProgress).toHaveBeenCalledTimes(1);
+      expect(saveDocument).not.toHaveBeenCalled();
+      act(() => result.current.updateActiveText("A pending edit.", { deferStructure: true }));
+      act(() => checkpoint("session-end"));
+      await waitFor(() => expect(saveDocument).toHaveBeenCalledWith(expect.objectContaining({ text: "A pending edit." })));
+      act(() => result.current.updateActiveText("A later edit."));
+      await waitFor(() => expect(saveDocument).toHaveBeenCalledWith(expect.objectContaining({ text: "A later edit." })));
+      unmount();
+      expect(unsubscribe).toHaveBeenCalled();
+    });
+
     it("flushes a pending position through the progress record on page hide", async () => {
       const { saveDocument, saveProgress } = installProgressDesktopBridge();
       const { result } = renderHook(() => useReaderLibrary("Ignored seed text."));
@@ -546,7 +523,7 @@ describe("useReaderLibrary", () => {
   });
 
   it("does not repeat a hidden page's flush when the hook later unmounts", async () => {
-    const { saveDocument, releaseSaves } = installDeferredDesktopBridge();
+    const { saveProgress, releaseSaves } = installDeferredDesktopBridge();
     const { result, unmount } = renderHook(() => useReaderLibrary("Ignored seed text."));
     await waitFor(() => expect(result.current.loading).toBe(false));
 
@@ -556,11 +533,11 @@ describe("useReaderLibrary", () => {
       act(() => {
         window.dispatchEvent(new Event("pagehide"));
       });
-      expect(saveDocument).toHaveBeenCalledTimes(1);
+      expect(saveProgress).toHaveBeenCalledTimes(1);
 
       // The unmount flush shares the drained timers, so it finds nothing left.
       unmount();
-      expect(saveDocument).toHaveBeenCalledTimes(1);
+      expect(saveProgress).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
       releaseSaves();
@@ -736,7 +713,7 @@ describe("useReaderLibrary", () => {
   });
 
   it("evicts memory audio by last use instead of original write time", async () => {
-    vi.stubGlobal("indexedDB", undefined);
+    delete window.electron;
     const { result } = renderHook(() => useReaderLibrary("Memory-only reader."));
     await waitFor(() => expect(result.current.loading).toBe(false));
     const makeAudio = (sectionId: string): CachedReaderAudio => {
@@ -767,7 +744,7 @@ describe("useReaderLibrary", () => {
   });
 
   it("does not retain an audio entry larger than the renderer memory budget", async () => {
-    vi.stubGlobal("indexedDB", undefined);
+    delete window.electron;
     const { result } = renderHook(() => useReaderLibrary("Memory-only reader."));
     await waitFor(() => expect(result.current.loading).toBe(false));
     const oversizedAudio = {

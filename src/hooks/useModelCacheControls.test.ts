@@ -73,7 +73,7 @@ describe("useModelCacheControls", () => {
     const reloadModel = vi.fn();
 
     const { result } = renderHook(() => useModelCacheControls({
-      activeModel: "supertonic",
+      activeModel: "kitten",
       cancelActiveGeneration,
       resetGeneratedAudio,
       reloadModel,
@@ -85,7 +85,7 @@ describe("useModelCacheControls", () => {
 
     expect(cancelActiveGeneration).toHaveBeenCalledWith(true);
     expect(resetGeneratedAudio).toHaveBeenCalledOnce();
-    expect(reloadModel).toHaveBeenCalledWith("supertonic");
+    expect(reloadModel).toHaveBeenCalledWith("kitten");
   });
 
   it("clears active model files before reloading and reports details", async () => {
@@ -119,7 +119,7 @@ describe("useModelCacheControls", () => {
     clearModelCacheForModel.mockResolvedValueOnce({ deletedEntries: 0, deletedKeys: [] }).mockRejectedValueOnce("failed");
 
     const { result } = renderHook(() => useModelCacheControls({
-      activeModel: "supertonic",
+      activeModel: "kitten",
       cancelActiveGeneration: vi.fn(),
       resetGeneratedAudio: vi.fn(),
       reloadModel: vi.fn(),
@@ -128,7 +128,7 @@ describe("useModelCacheControls", () => {
     await act(async () => {
       await result.current.redownloadActiveModel();
     });
-    expect(result.current.cacheStatus?.message).toBe("No cached Supertonic files were found. Re-downloading Supertonic.");
+    expect(result.current.cacheStatus?.message).toBe("No cached Kitten TTS 2 files were found. Re-downloading Kitten TTS 2.");
 
     await act(async () => {
       await result.current.redownloadActiveModel();

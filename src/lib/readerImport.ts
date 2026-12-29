@@ -1,3 +1,4 @@
+import type { DocumentUrlImportResult } from "../electron";
 import { Readability } from "@mozilla/readability";
 import { strFromU8, unzipSync, type UnzipFileInfo } from "fflate";
 import {
@@ -12,13 +13,11 @@ import {
   type ReaderDocumentRecord,
 } from "./readerDocument";
 
-const MAX_URL_BYTES = 10 * 1024 * 1024;
 const MAX_READER_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_READER_TEXT_CHARS = 1_500_000;
 const MAX_EPUB_ENTRY_BYTES = 8 * 1024 * 1024;
 const MAX_EPUB_EXPANDED_BYTES = 32 * 1024 * 1024;
 const MAX_EPUB_ENTRIES = 10_000;
-const URL_TIMEOUT_MS = 30_000;
 
 class ReaderImportLimitError extends Error {}
 
@@ -56,13 +55,6 @@ function unzipSelectedEntries(
       return true;
     },
   });
-}
-
-export interface RemoteDocumentPayload {
-  requestedUrl: string;
-  finalUrl: string;
-  contentType: string;
-  html: string;
 }
 
 interface ExtractedSection {
@@ -522,7 +514,7 @@ export function parseEpubDocument(bytes: Uint8Array, fileName: string): ReaderDo
   });
 }
 
-function parsePlainTextUrlDocument(payload: RemoteDocumentPayload): ReaderDocumentRecord {
+function parsePlainTextUrlDocument(payload: DocumentUrlImportResult): ReaderDocumentRecord {
   assertReaderTextLimit(payload.html);
   const hostname = new URL(payload.finalUrl).hostname;
   return createReaderDocument({
@@ -534,7 +526,7 @@ function parsePlainTextUrlDocument(payload: RemoteDocumentPayload): ReaderDocume
   });
 }
 
-export function parseHtmlReaderDocument(payload: RemoteDocumentPayload): ReaderDocumentRecord {
+export function parseHtmlReaderDocument(payload: DocumentUrlImportResult): ReaderDocumentRecord {
   // Plain text has no markup to extract, and the HTML path would collapse its
   // paragraph breaks into one block.
   if (/^\s*text\/plain\b/i.test(payload.contentType)) return parsePlainTextUrlDocument(payload);
@@ -566,91 +558,6 @@ export function parseHtmlReaderDocument(payload: RemoteDocumentPayload): ReaderD
     text: parts.text,
     chapters: parts.chapters,
   });
-}
-
-/** Rejects media, archives, PDFs and other types that are not text or markup. */
-function assertReadableContentType(contentType: string): void {
-  const mime = contentType.split(";")[0].trim().toLowerCase();
-  if (!mime) return;
-  const readableApplication = mime === "application/xml" || mime === "application/json"
-    || mime.endsWith("+xml") || mime.endsWith("+json");
-  if (
-    /^(?:image|audio|video|font)\//.test(mime)
-    || (mime.startsWith("application/") && !readableApplication)
-  ) {
-    throw new Error(`This URL serves ${mime}, which can't be imported as text. Open the file directly instead.`);
-  }
-}
-
-function charsetLabel(contentType: string): string | null {
-  return contentType.match(/;\s*charset\s*=\s*["']?\s*([^\s;"']+)/i)?.[1] ?? null;
-}
-
-/**
- * Decodes a response body with the charset its Content-Type declares, else the
- * one a `<meta>` tag in the first 2 KB declares, else UTF-8. An unknown label
- * falls back to UTF-8 rather than failing the import.
- */
-function decodeResponseText(bytes: Uint8Array, contentType: string): string {
-  let label = charsetLabel(contentType);
-  if (!label) {
-    const head = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
-    label = head.match(/<meta\s[^>]*?charset\s*=\s*["']?\s*([^\s"'>;/]+)/i)?.[1] ?? null;
-    // A page whose own ASCII-readable markup declares UTF-16 is really UTF-8.
-    if (label && /^utf-?16/i.test(label)) label = "utf-8";
-  }
-  try {
-    return new TextDecoder(label ?? "utf-8").decode(bytes);
-  } catch {
-    return new TextDecoder("utf-8").decode(bytes);
-  }
-}
-
-export async function fetchRemoteDocument(
-  input: string,
-  fetcher: typeof fetch = fetch,
-): Promise<RemoteDocumentPayload> {
-  let url: URL;
-  try {
-    url = new URL(input);
-  } catch {
-    throw new Error("Enter a complete http:// or https:// URL.");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Only http:// and https:// URLs can be imported.");
-  }
-
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), URL_TIMEOUT_MS);
-  try {
-    const response = await fetcher(url.toString(), {
-      signal: controller.signal,
-      headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" },
-    });
-    if (!response.ok) throw new Error(`The page returned HTTP ${response.status}.`);
-    const length = Number(response.headers.get("content-length") ?? 0);
-    if (Number.isFinite(length) && length > MAX_URL_BYTES) {
-      throw new Error("The page is too large to import (10 MB limit).");
-    }
-    const contentType = response.headers.get("content-type") ?? "text/html";
-    assertReadableContentType(contentType);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_URL_BYTES) throw new Error("The page is too large to import (10 MB limit).");
-    return {
-      requestedUrl: url.toString(),
-      finalUrl: response.url || url.toString(),
-      contentType,
-      html: decodeResponseText(bytes, contentType),
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new Error("The URL import timed out after 30 seconds.", { cause: error });
-    }
-    if (error instanceof Error) throw error;
-    throw new Error("The URL could not be imported.", { cause: error });
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
 }
 
 /**
@@ -813,35 +720,5 @@ export function parseMarkdownReaderDocument(raw: string, fileName: string): Read
     sourceName: fileName,
     text,
     ...(chapters.length > 0 ? { chapters } : {}),
-  });
-}
-
-export async function importReaderFile(file: File): Promise<ReaderDocumentRecord> {
-  if (file.size > MAX_READER_FILE_BYTES) {
-    throw new ReaderImportLimitError(`"${file.name}" exceeds the 100 MB file limit.`);
-  }
-  const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
-  if (extension === ".epub") {
-    return parseEpubDocument(new Uint8Array(await file.arrayBuffer()), file.name);
-  }
-  if (![".txt", ".md", ".html", ".htm"].includes(extension)) {
-    throw new Error("The web Reader supports EPUB, TXT, Markdown, and HTML files. The desktop app also supports PDF, Office, and image imports.");
-  }
-  const raw = await file.text();
-  assertReaderTextLimit(raw);
-  if (extension === ".md") return parseMarkdownReaderDocument(raw, file.name);
-  if (extension === ".html" || extension === ".htm") {
-    return parseHtmlReaderDocument({
-      requestedUrl: file.name,
-      finalUrl: `https://local.invalid/${encodeURIComponent(file.name)}`,
-      contentType: "text/html",
-      html: raw,
-    });
-  }
-  return createReaderDocument({
-    title: deriveDocumentTitle(raw, fileStem(file.name)),
-    sourceType: "file",
-    sourceName: file.name,
-    text: raw,
   });
 }

@@ -9,7 +9,7 @@ import { BreakInsertMenu } from "./creator/BreakInsertMenu";
 interface TextInputProps {
   text: string;
   onTextChange: (text: string) => void;
-  /** Desktop-only document import (PDF/DOCX/images via LiteParse); absent on web builds. */
+  /** Open the Electron document picker. */
   onImportDocument?: () => void;
   isImportingDocument?: boolean;
   /**

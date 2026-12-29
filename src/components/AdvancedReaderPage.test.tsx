@@ -12,7 +12,6 @@ import {
 } from "../lib/readerDocument";
 import { DEFAULT_READER_VIEW_PREFERENCES } from "../lib/readerPreferences";
 import { buildQwen3RequestPlan, buildQwen3TextUnits } from "../lib/qwenChunking";
-import { chunkTextForModelDetailed } from "../lib/chunking";
 import { chunkKittenText, chunkParadeeText, chunkPiperText } from "../lib/phonemeModels";
 import { PlaybackClock } from "../lib/playbackClock";
 import { estimateSegmentWords } from "./reader/readerSegments";
@@ -108,8 +107,9 @@ function renderReader(overrides: Partial<ComponentProps<typeof AdvancedReaderPag
     onTextChange: vi.fn(),
     activeModel: "kokoro",
     onModelChange: vi.fn(),
-    kokoroState: readyState,
-    supertonicState: readyState,
+    modelStates: { kokoro: readyState },
+    runtimeBackend: readyState.backend,
+    supertonic3Language: "en",
     kokoroVoices: ["af_sarah"],
     voice: "af_sarah",
     onVoiceChange: vi.fn(),
@@ -855,11 +855,13 @@ describe("AdvancedReaderPage", () => {
     expect(props.sectionPreviewCount).toBe(plan.units.length);
   });
 
-  it("uses Supertonic chunking when Supertonic 3 is selected", () => {
-    const text = "A compact sentence for a long Reader section. ".repeat(80);
+  it.each(["ja", "ko"])("previews the Supertonic 3 worker's short %s passages", (language) => {
+    const text = "静かな森の中を歩きながら、鳥の声に耳を傾けました。".repeat(20);
     renderReader({
       text,
       activeModel: "kokoro",
+      supertonic3Language: language,
+      runtimeBackend: "webgpu",
       desktopModelOptions: [{
         key: "supertonic3",
         label: "Supertonic 3",
@@ -871,9 +873,7 @@ describe("AdvancedReaderPage", () => {
     });
 
     const props = audioPlayerMock.mock.lastCall?.[0] as { sectionPreviewCount?: number };
-    expect(props.sectionPreviewCount).toBe(chunkTextForModelDetailed(text, "supertonic", {
-      runtime: { backend: readyState.backend, quality: 5 },
-    }).length);
+    expect(props.sectionPreviewCount).toBe(5);
   });
 
   it.each([
@@ -887,6 +887,7 @@ describe("AdvancedReaderPage", () => {
       text,
       activeModel: model,
       modelStates: { [model]: state },
+      runtimeBackend: backend,
       voice: model === "piper" ? "en_US-kristin-medium" : model === "kitten" ? "Luna" : "heart",
     });
 

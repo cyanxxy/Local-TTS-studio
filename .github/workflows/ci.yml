@@ -60,7 +60,7 @@ jobs:
           fi
 
   checks:
-    name: Lint, test, and build web (Node ${{ matrix.node.label }})
+    name: Lint, test, and build renderer (Node ${{ matrix.node.label }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -99,7 +99,7 @@ jobs:
       # in its own job below so the cargo build cannot starve timing-sensitive
       # Electron tests in this process.
       - run: npx vitest run ${{ matrix.node.full && '--coverage' || '' }} --exclude "electron/rustLocalBridge.test.ts"
-      - run: npm run build:web
+      - run: npm run build:renderer
 
   bridge-linux:
     name: Bridge integration test (Linux)
@@ -153,7 +153,7 @@ jobs:
         shell: bash
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          WEB_RESULT: ${{ needs.checks.result }}
+          RENDERER_RESULT: ${{ needs.checks.result }}
           BRIDGE_NEEDED: ${{ needs.changes.outputs.bridge }}
           BRIDGE_RESULT: ${{ needs.bridge-linux.result }}
         # The bridge job may be skipped only when the change detection itself
@@ -161,7 +161,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$CHANGES_RESULT" = success
-          test "$WEB_RESULT" = success
+          test "$RENDERER_RESULT" = success
           if [[ "$BRIDGE_NEEDED" == "true" ]]; then
             test "$BRIDGE_RESULT" = success
           else

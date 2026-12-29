@@ -1,3 +1,4 @@
+import type { InferenceBackend } from "../types";
 import { SUPERTONIC3_LANGUAGES, SUPERTONIC3_VOICES } from "../constants";
 import { chunkForSupertonicDetailed } from "../lib/chunking";
 import { asRecord, parseSeed, pickAllowed } from "./settings";
@@ -16,21 +17,18 @@ export const SUPERTONIC3_LANGUAGE_NAMES: Readonly<Record<Supertonic3Language, st
   ru: "Russian", sk: "Slovak", sl: "Slovenian", sv: "Swedish", tr: "Turkish", uk: "Ukrainian", vi: "Vietnamese",
 };
 
-/**
- * The passage bounds supertonic3.worker.ts applies. Korean and Japanese pack
- * more speech into each character, so their passages are cut shorter.
- */
-export const SUPERTONIC3_CHUNK_LIMITS = {
-  minCharacters: 30,
-  maxCharacters: 280,
-  denseScriptMaxCharacters: 120,
-  denseScriptLanguages: ["ko", "ja"],
-} as const satisfies {
-  minCharacters: number;
-  maxCharacters: number;
-  denseScriptMaxCharacters: number;
-  denseScriptLanguages: readonly Supertonic3Language[];
-};
+/** Shared by the worker and the Reader's passage count and fallback offsets. */
+export function chunkSupertonic3Text(
+  text: string,
+  language: string,
+  runtime: { backend: InferenceBackend | null; quality: number },
+) {
+  return chunkForSupertonicDetailed(text, {
+    minCharacters: 30,
+    maxCharacters: language === "ko" || language === "ja" ? 120 : 280,
+    runtime,
+  });
+}
 
 export interface Supertonic3Settings {
   /** One of `SUPERTONIC3_VOICES`; `parseSettings` guarantees it. */
@@ -72,7 +70,6 @@ export const supertonic3Engine = {
   label: "Supertonic 3",
   params: SUPERTONIC3_PARAMS,
   runtime: "renderer-worker",
-  targets: ["desktop"],
   picker: "desktop",
   badge: "Electron",
   capabilities,
@@ -87,11 +84,6 @@ export const supertonic3Engine = {
     tuning: audibleTuning(capabilities, tuning, quality, settings.language),
     legacy: { voice: `${settings.voice}:${settings.language}`, quality, tuning: tuning },
   }),
-  previewChunks: (text, { settings, backend, quality }) => chunkForSupertonicDetailed(text, {
-    minCharacters: SUPERTONIC3_CHUNK_LIMITS.minCharacters,
-    maxCharacters: (SUPERTONIC3_CHUNK_LIMITS.denseScriptLanguages as readonly string[]).includes(settings.language)
-      ? SUPERTONIC3_CHUNK_LIMITS.denseScriptMaxCharacters
-      : SUPERTONIC3_CHUNK_LIMITS.maxCharacters,
-    runtime: { backend, quality },
-  }),
+  previewChunks: (text, { settings, backend, quality }) =>
+    chunkSupertonic3Text(text, settings.language, { backend, quality }),
 } as const satisfies EngineDescriptor<Supertonic3Settings>;

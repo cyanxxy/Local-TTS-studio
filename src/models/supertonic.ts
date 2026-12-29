@@ -11,19 +11,10 @@ import { audibleTuning } from "./signature";
 import type { EngineCapabilities, EngineDescriptor, EngineQualityRange } from "./types";
 
 /** Language tags supertonic.worker.ts accepts; anything else is rejected there. */
-export const SUPERTONIC_LANGUAGES = ["en", "ko", "es", "pt", "fr"] as const;
-export type SupertonicLanguage = typeof SUPERTONIC_LANGUAGES[number];
-export type SupertonicVoice = typeof MODELS.supertonic.voices[number];
+const SUPERTONIC_LANGUAGES = ["en", "ko", "es", "pt", "fr"] as const;
+type SupertonicLanguage = typeof SUPERTONIC_LANGUAGES[number];
 
-export const SUPERTONIC_LANGUAGE_NAMES: Readonly<Record<SupertonicLanguage, string>> = {
-  en: "English",
-  ko: "Korean",
-  es: "Spanish",
-  pt: "Portuguese",
-  fr: "French",
-};
-
-export interface SupertonicSettings {
+interface SupertonicSettings {
   /** One of `MODELS.supertonic.voices`; `parseSettings` guarantees it. */
   voice: string;
   /** One of `SUPERTONIC_LANGUAGES`; `parseSettings` guarantees it. */
@@ -69,9 +60,8 @@ export const supertonicEngine = {
   label: MODELS.supertonic.label,
   params: SUPERTONIC_PARAMS,
   runtime: "browser-worker",
-  // Electron replaces the legacy Supertonic 2 browser runtime with Supertonic 3.
-  targets: ["web"],
-  picker: "browser",
+  // Retained for stored settings and benchmarks, never selectable.
+  picker: null,
   capabilities,
   defaultSettings: {
     voice: MODELS.supertonic.defaultVoice,

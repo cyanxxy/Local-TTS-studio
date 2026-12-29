@@ -3,7 +3,6 @@ import type { MessagePortMain } from "electron";
 
 type ReaderLibraryOperation =
   | "listDocuments"
-  | "getDocument"
   | "saveDocument"
   | "saveProgress"
   | "deleteDocument"

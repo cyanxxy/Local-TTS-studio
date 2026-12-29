@@ -29,8 +29,6 @@ import {
 } from "../../electron/localTtsLimits";
 import { getInitialEngineSettings, persistEngineSettings } from "../lib/appState";
 
-export const QWEN3_DEFAULT_MAX_NEW_TOKENS = QWEN3_MAX_NEW_TOKENS_PER_PASSAGE;
-
 /**
  * VoiceDesign's instruction describes the whole voice while CustomVoice's only
  * styles a fixed speaker, so each mode keeps its own text: switching profiles

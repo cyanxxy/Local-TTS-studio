@@ -204,20 +204,6 @@ describe("CloneWizard", () => {
     expect(await screen.findByRole("button", { name: "Use this recording" })).toBeInTheDocument();
   });
 
-  it("abandons a transcription still running when the wizard unmounts", async () => {
-    let seen: AbortSignal | undefined;
-    const transcribe = vi.fn((_clip: unknown, signal: AbortSignal) => { seen = signal; return new Promise<string>(() => undefined); });
-    const view = renderWizard({ transcribe });
-    await chooseFile(wavFile(speech(7)));
-    fireEvent.click(await screen.findByRole("button", { name: /^next/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^next/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Transcribe automatically" }));
-    await waitFor(() => expect(seen).toBeDefined());
-    expect(seen?.aborted).toBe(false);
-    view.unmount();
-    expect(seen?.aborted).toBe(true);
-  });
-
   it("explains a denied microphone", async () => {
     renderWizard({ createRecorder: fakeRecorder(new MicRecorderError("permission-denied", "Microphone access was denied.")) });
     fireEvent.click(screen.getByRole("button", { name: /start recording/i }));
@@ -231,22 +217,13 @@ describe("CloneWizard", () => {
     expect(screen.getByRole("button", { name: /^next/i })).toBeDisabled();
   });
 
-  it("offers automatic transcription only when a transcriber is provided", async () => {
-    const transcribe = vi.fn(async () => "  what the clip says  ");
-    const first = renderWizard();
+  it("collects the transcript by hand", async () => {
+    renderWizard();
     await chooseFile(wavFile(speech(7)));
     fireEvent.click(await screen.findByRole("button", { name: /^next/i }));
     fireEvent.click(screen.getByRole("button", { name: /^next/i }));
     expect(screen.queryByRole("button", { name: /transcribe/i })).toBeNull();
-    first.unmount();
-
-    renderWizard({ transcribe });
-    await chooseFile(wavFile(speech(7)));
-    fireEvent.click(await screen.findByRole("button", { name: /^next/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^next/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Transcribe automatically" }));
-    await waitFor(() => expect(screen.getByLabelText("Transcript")).toHaveValue("what the clip says"));
-    expect(transcribe).toHaveBeenCalledWith(expect.objectContaining({ sampleRate: RATE, language: "English" }), expect.any(AbortSignal));
+    expect(screen.getByLabelText("Transcript")).toHaveValue("");
   });
 
   it("shows the library's reason when saving fails", async () => {

@@ -154,29 +154,23 @@ export interface DocumentsBridge {
   importUrl: (url: string) => Promise<DocumentUrlImportResult>;
 }
 
-interface ReaderLibraryBridge {
+export interface ReaderLibraryBridge {
   listDocuments: () => Promise<unknown[]>;
-  getDocument: (id: string) => Promise<unknown | null>;
   saveDocument: (document: unknown) => Promise<void>;
-  // Stores only the reading position. Optional so older preloads can omit it.
-  saveProgress?: (documentId: string, progress: unknown) => Promise<void>;
+  saveProgress: (documentId: string, progress: unknown) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
   getActiveDocumentId: () => Promise<string | null>;
   setActiveDocumentId: (id: string) => Promise<void>;
   saveAudio: (audio: unknown) => Promise<void>;
   getAudio: (documentId: string, sectionId: string) => Promise<unknown | null>;
   // The signature of a section's complete cached audio, without its PCM.
-  // Optional so older preloads can omit it.
-  getAudioSignature?: (documentId: string, sectionId: string) => Promise<string | null>;
+  getAudioSignature: (documentId: string, sectionId: string) => Promise<string | null>;
   deleteAudio: (documentId: string, sectionId?: string) => Promise<void>;
-  // Size of every book's cached audio, and a clear for all of it. Optional so
-  // older preloads can omit them.
-  getAudioUsage?: () => Promise<{ entries: number; bytes: number }>;
-  clearAudio?: () => Promise<void>;
+  getAudioUsage: () => Promise<{ entries: number; bytes: number }>;
+  clearAudio: () => Promise<void>;
   // Quitting asks every window to write out its debounced Reader edits and
-  // holds the shutdown until the listener's promise settles. Optional so test
-  // fixtures and older preloads can omit it.
-  subscribeFlushRequests?: (listener: () => Promise<void> | void) => () => void;
+  // holds shutdown until the listener settles.
+  subscribeFlushRequests: (listener: () => Promise<void> | void) => () => void;
 }
 
 interface LocalTtsBridge {
@@ -276,6 +270,9 @@ declare global {
   interface Window {
     electron?: {
       isElectron: boolean;
+      saveAudiobook?: (url: string, fileName: string) => Promise<"completed" | "interrupted" | "cancelled">;
+      setAudioActive?: (active: boolean) => void;
+      subscribeReaderCheckpoint?: (listener: (reason: "hidden" | "session-end") => void) => () => void;
       platform?: string;
       arch?: string;
       readerLibrary?: ReaderLibraryBridge;

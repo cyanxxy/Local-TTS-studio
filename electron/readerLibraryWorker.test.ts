@@ -133,12 +133,12 @@ describe("readerLibraryWorker", () => {
         positionSec: 3, totalDurationSec: 9, textOffset: 5, chapterId: null, sectionId: null, percent: 0.5, updatedAt: 300,
       }],
     });
-    active.send({ type: "request", requestId: "get", operation: "getDocument", args: ["doc-1"] });
+    active.send({ type: "request", requestId: "get", operation: "listDocuments", args: [] });
 
     expect(messageFor("save-progress", "result")).toMatchObject({ ok: true });
     expect(messageFor("get", "result")).toMatchObject({
       ok: true,
-      value: { progress: { textOffset: 5, updatedAt: 300 } },
+      value: [{ progress: { textOffset: 5, updatedAt: 300 } }],
     });
   });
 
@@ -268,10 +268,10 @@ describe("readerLibraryWorker", () => {
       operation: "saveDocument",
       args: [createDocument("doc-1", 300)],
     });
-    active.send({ type: "request", requestId: "get", operation: "getDocument", args: ["doc-1"] });
+    active.send({ type: "request", requestId: "get", operation: "listDocuments", args: [] });
 
     expect(messageFor("save-1", "save-audio-result")).toMatchObject({ ok: true });
     expect(readAudio("doc-1", "section-1", "read-1")).toBeNull();
-    expect(messageFor("get", "result")).toMatchObject({ ok: true, value: null });
+    expect(messageFor("get", "result")).toMatchObject({ ok: true, value: [] });
   });
 });

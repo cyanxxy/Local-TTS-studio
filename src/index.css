@@ -296,35 +296,35 @@ body {
 
 /* ── Electron (macOS) native vibrancy: let the window material show
    through so panels float as real Liquid Glass over the desktop. ── */
-.is-electron.is-mac,
-.is-electron.is-mac body {
+.is-mac,
+.is-mac body {
   background-color: transparent;
 }
-.is-electron.is-mac body {
+.is-mac body {
   /* keep a faint tint layer over the native vibrancy material */
   background-image:
     radial-gradient(ellipse 120% 32% at 50% -6%, color-mix(in srgb, var(--color-accent) 7%, transparent), transparent 70%),
     radial-gradient(ellipse 70% 60% at 100% 8%, color-mix(in srgb, #AF8BFF 5%, transparent), transparent 62%);
 }
 /* Reserve the inset traffic-light strip and make the top a drag handle */
-.is-electron.is-mac header {
+.is-mac header {
   -webkit-app-region: drag;
   padding-top: 1.6rem;
 }
 @media (min-width: 768px) and (max-width: 1023px) and (max-height: 650px) {
-  .is-electron.is-mac .app-page {
+  .is-mac .app-page {
     padding-top: 0;
   }
 }
-.is-electron.is-mac header :is(a, button, input, select, textarea, label, [role="slider"], [tabindex]) {
+.is-mac header :is(a, button, input, select, textarea, label, [role="slider"], [tabindex]) {
   -webkit-app-region: no-drag;
 }
 .drag-region { -webkit-app-region: drag; }
 .no-drag { -webkit-app-region: no-drag; }
 /* Fixed overlays can overlap the macOS title/header drag region. Explicitly
    opt the full settings subtree out so every control receives pointer input. */
-.is-electron.is-mac .app-settings-overlay,
-.is-electron.is-mac .app-settings-overlay * {
+.is-mac .app-settings-overlay,
+.is-mac .app-settings-overlay * {
   -webkit-app-region: no-drag;
 }
 

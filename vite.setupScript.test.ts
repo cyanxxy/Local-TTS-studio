@@ -108,11 +108,12 @@ describe("source setup script", () => {
     expect(parseNpmUserAgent(undefined)).toBe(null);
   });
 
-  it("requires an explicit setup target", () => {
-    expect(parseSetupArgs(["--desktop", "--check"])).toEqual({ target: "desktop", checkOnly: true });
-    expect(parseSetupArgs(["--web"])).toEqual({ target: "web", checkOnly: false });
-    expect(() => parseSetupArgs([])).toThrow("Choose exactly one setup target");
-    expect(() => parseSetupArgs(["--web", "--desktop"])).toThrow("Choose exactly one setup target");
+  it("accepts only desktop setup and the installer check mode", () => {
+    expect(parseSetupArgs(["--desktop"])).toEqual({ checkOnly: false });
+    expect(parseSetupArgs(["--desktop", "--check"])).toEqual({ checkOnly: true });
+    expect(() => parseSetupArgs([])).toThrow("Specify --desktop");
+    expect(() => parseSetupArgs(["--web"])).toThrow("Unknown setup option");
+    expect(() => parseSetupArgs(["--desktop", "--unknown"])).toThrow("Unknown setup option");
   });
 });
 

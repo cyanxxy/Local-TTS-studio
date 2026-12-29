@@ -166,7 +166,6 @@ export const qwen3Engine = {
   label: "Qwen3-TTS",
   params: "0.6B / 1.7B",
   runtime: "rust-bridge",
-  targets: ["desktop"],
   picker: "desktop",
   badge: "Electron",
   setupPage: {

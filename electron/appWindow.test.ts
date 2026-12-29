@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   permissionCheck: null as null | ((...args: unknown[]) => boolean),
   devicePermission: null as null | (() => boolean),
   openExternal: vi.fn(),
-  netFetch: vi.fn((url: string) => ({ fetched: url })),
+  netFetch: vi.fn(async (url: string) => new Response(url)),
   registerSchemes: vi.fn(),
   openWindows: [] as unknown[],
   createdWindows: [] as Array<{ listeners: Map<string, Listener>; show: ReturnType<typeof vi.fn> }>,
@@ -36,6 +36,8 @@ vi.mock("electron", () => ({
 
     readonly listeners = new Map<string, Listener>();
     readonly show = vi.fn();
+    readonly webContents = { on: vi.fn(), send: vi.fn(), isDestroyed: () => false, isCrashed: () => false };
+    on = this.once;
 
     constructor(options: Record<string, unknown>) {
       mocks.windowOptions.push(options);
@@ -157,7 +159,7 @@ describe("main window", () => {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     });
     expect(mocks.loadedUrls).toEqual(["app://-/desktop/studio"]);
   });
@@ -245,22 +247,70 @@ describe("main window", () => {
 });
 
 describe("session security", () => {
-  it("serves the production renderer from the dist directory beside the main bundle", () => {
+  it("serves the production renderer from the dist directory beside the main bundle", async () => {
     registerSessionSecurity({ isDev: false, appDirectory: APP_DIRECTORY });
     const handler = mocks.protocolHandlers.get("app")!;
 
-    expect(handler({ url: "app://-/desktop/studio" })).toEqual({
-      fetched: expect.stringContaining("/opt/open-tts/dist/"),
-    });
+    const shell = await handler({ url: "app://-/desktop/studio" }) as Response;
+    expect(await shell.text()).toContain("/opt/open-tts/dist/desktop.html");
     // Any host other than the app's own is refused rather than resolved.
-    const forbidden = handler({ url: "app://evil.example/desktop/studio" }) as Response;
+    const forbidden = await handler({ url: "app://evil.example/desktop/studio" }) as Response;
     expect(forbidden.status).toBe(403);
+    expect(mocks.netFetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(["kokoro.worker-test.js", "ort-wasm.mjs"])("isolates %s even without the session header listener", async (asset) => {
+    registerSessionSecurity({ isDev: false, appDirectory: APP_DIRECTORY });
+    const handler = mocks.protocolHandlers.get("app")!;
+    mocks.netFetch.mockResolvedValueOnce(new Response("self.postMessage('ready')", {
+      headers: { "Content-Type": "text/javascript" },
+    }));
+
+    const script = await handler({ url: `app://-/assets/${asset}` }) as Response;
+    expect(script.headers.get("Cross-Origin-Embedder-Policy")).toBe("require-corp");
+    expect(script.headers.get("Content-Type")).toBe("text/javascript");
+    expect(await script.text()).toBe("self.postMessage('ready')");
+  });
+
+  it("keeps a single embedder policy when the session sees a worker response", async () => {
+    registerSessionSecurity({ isDev: false, appDirectory: APP_DIRECTORY });
+    const handler = mocks.protocolHandlers.get("app")!;
+    const worker = await handler({ url: "app://-/assets/kokoro.worker-test.js" }) as Response;
+    // Fetch lowercases header names. A second spelling becomes an invalid COEP list.
+    const responseHeaders = Object.fromEntries(
+      Array.from(worker.headers, ([name, value]) => [name, [value]]),
+    );
+    const respond = vi.fn();
+    mocks.headerListener!({ resourceType: "script", responseHeaders }, respond);
+    const headers = respond.mock.calls[0][0].responseHeaders as Record<string, string[]>;
+    const policies = Object.entries(headers)
+      .filter(([name]) => name.toLowerCase() === "cross-origin-embedder-policy")
+      .flatMap(([, values]) => values);
+    expect(policies).toEqual(["require-corp"]);
   });
 
   it("leaves the app protocol to the dev server in development", () => {
     registerSessionSecurity({ isDev: true, appDirectory: APP_DIRECTORY });
 
     expect(mocks.protocolHandlers.size).toBe(0);
+  });
+
+  it("replaces Vite isolation headers regardless of casing and preserves other values", () => {
+    registerSessionSecurity({ isDev: true, appDirectory: APP_DIRECTORY });
+    const respond = vi.fn();
+    mocks.headerListener!({
+      resourceType: "script",
+      responseHeaders: {
+        "cross-origin-opener-policy": ["same-origin"],
+        "Cross-origin-embedder-policy": ["require-corp"],
+        "Content-Type": ["text/javascript"],
+      },
+    }, respond);
+    expect(respond.mock.calls[0][0].responseHeaders).toEqual({
+      "Cross-Origin-Opener-Policy": ["same-origin"],
+      "Cross-Origin-Embedder-Policy": ["require-corp"],
+      "Content-Type": ["text/javascript"],
+    });
   });
 
   it("adds cross-origin isolation to every response and the CSP to documents only", () => {

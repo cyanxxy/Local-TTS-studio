@@ -54,7 +54,7 @@ const UNKNOWN_LANGUAGE = "und";
  */
 export function engineSpeechLanguage(
   id: SurfaceEngineId,
-  settings: Pick<SurfaceEngineSettings, "kokoro" | "supertonic" | "supertonic3" | "qwen3">,
+  settings: Pick<SurfaceEngineSettings, "kokoro" | "supertonic3" | "qwen3">,
 ): string | undefined {
   switch (id) {
     case "kokoro": {
@@ -62,8 +62,6 @@ export function engineSpeechLanguage(
       const prefix = /^([a-z])[fm]_/.exec(settings.kokoro.voice)?.[1];
       return prefix === undefined ? undefined : (KOKORO_VOICE_LANGUAGES[prefix] ?? UNKNOWN_LANGUAGE);
     }
-    case "supertonic":
-      return settings.supertonic.language;
     case "supertonic3":
       return settings.supertonic3.language;
     case "qwen3":

@@ -27,7 +27,6 @@ import { useFocusTrap } from "./reader/useFocusTrap";
 
 interface AppSettingsDialogProps {
   open: boolean;
-  desktopModelsAvailable: boolean;
   preferences: AppPreferences;
   onChange: (patch: Partial<AppPreferences>) => void;
   onReset: () => void;
@@ -127,7 +126,6 @@ function SettingsCheckbox({
 
 export function AppSettingsDialog({
   open,
-  desktopModelsAvailable,
   preferences,
   onChange,
   onReset,
@@ -194,24 +192,20 @@ export function AppSettingsDialog({
             >
               <Keyboard size={15} /> Shortcuts
             </button>
-            {desktopModelsAvailable && (
-              <button
-                type="button"
-                onClick={() => setSection("models")}
-                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-base font-medium transition-colors ${section === "models" ? "bg-accent-light text-accent" : "text-text-secondary hover:bg-text-primary/[0.07]"}`}
-              >
-                <Sparkles size={15} /> Optional models
-              </button>
-            )}
-            {desktopModelsAvailable && (
-              <button
-                type="button"
-                onClick={() => setSection("storage")}
-                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-base font-medium transition-colors ${section === "storage" ? "bg-accent-light text-accent" : "text-text-secondary hover:bg-text-primary/[0.07]"}`}
-              >
-                <HardDrive size={15} /> Storage
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSection("models")}
+              className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-base font-medium transition-colors ${section === "models" ? "bg-accent-light text-accent" : "text-text-secondary hover:bg-text-primary/[0.07]"}`}
+            >
+              <Sparkles size={15} /> Optional models
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("storage")}
+              className={`flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-base font-medium transition-colors ${section === "storage" ? "bg-accent-light text-accent" : "text-text-secondary hover:bg-text-primary/[0.07]"}`}
+            >
+              <HardDrive size={15} /> Storage
+            </button>
             <button
               type="button"
               onClick={() => setSection("credits")}
@@ -252,24 +246,20 @@ export function AppSettingsDialog({
             >
               Shortcuts
             </button>
-            {desktopModelsAvailable && (
-              <button
-                type="button"
-                onClick={() => setSection("models")}
-                className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "models" ? "bg-accent-light text-accent" : "text-text-muted"}`}
-              >
-                Optional models
-              </button>
-            )}
-            {desktopModelsAvailable && (
-              <button
-                type="button"
-                onClick={() => setSection("storage")}
-                className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "storage" ? "bg-accent-light text-accent" : "text-text-muted"}`}
-              >
-                Storage
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSection("models")}
+              className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "models" ? "bg-accent-light text-accent" : "text-text-muted"}`}
+            >
+              Optional models
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("storage")}
+              className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${section === "storage" ? "bg-accent-light text-accent" : "text-text-muted"}`}
+            >
+              Storage
+            </button>
             <button
               type="button"
               onClick={() => setSection("credits")}

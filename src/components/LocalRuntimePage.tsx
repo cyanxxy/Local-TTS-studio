@@ -1,3 +1,4 @@
+import { useBackgroundActivity } from "../hooks/useBackgroundActivity";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import type {
   LocalTtsCacheInfo,
@@ -838,6 +839,7 @@ function LocalRuntimePageBody({
     await runGeneration();
   }, [canGenerate, handleClearCache, isCurrentPageVersion, runGeneration]);
 
+  useBackgroundActivity(audioPlayer.isPlaying || generateBusy);
   const busy = runtimeBusy || cacheBusy || qwen3.setupBusy || qwen3.downloadBusy || generateBusy;
   const runtimeReady = runtime?.ready ?? false;
 
@@ -1106,7 +1108,7 @@ function LocalRuntimePageBody({
 
         {!electronAvailable && (
           <p className="text-xs text-danger">
-            Available only in the desktop app — this model runs through local runtimes.
+            The local runtime is unavailable. Restart Open TTS and try again.
           </p>
         )}
       </section>
