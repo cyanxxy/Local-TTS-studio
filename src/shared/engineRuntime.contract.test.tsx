@@ -1,3 +1,4 @@
+import { useModelLoader } from "../hooks/useModelLoader";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocalTtsAudioChunkEvent, LocalTtsGenerateResult } from "../electron";
@@ -8,8 +9,7 @@ import { useBrowserEngineRuntimes } from "../hooks/useBrowserEngineRuntimes";
 import { useQwen3LocalRuntime } from "../hooks/useQwen3LocalRuntime";
 import { useSupertonic3Runtime } from "../hooks/useSupertonic3Runtime";
 import { PlaybackClock } from "../lib/playbackClock";
-import type { LocalBrowserSupport } from "../lib/browserSupport";
-import type { BrowserEngineId, SurfaceEngineId } from "../models/registry";
+import { BROWSER_ENGINE_IDS, type BrowserEngineId, type SurfaceEngineId } from "../models/registry";
 import type { WorkerInMessage, WorkerOutMessage } from "../types";
 import type { EngineRuntime, Qwen3SynthesisSettings, SynthesisChunk } from "./engineRuntime";
 
@@ -234,12 +234,11 @@ function qwen3Harness(): Harness {
 function supertonic3Harness(): Harness {
   const { player, methods } = createPlayer();
   const setShowPlayer = vi.fn();
-  const createWorker = () => new ScriptedWorker() as unknown as Worker;
+  vi.stubGlobal("Worker", ScriptedWorker);
   // Not on a surface: a request starts and loads the worker on its own.
   const view = renderHook((props: { active: boolean }) => useSupertonic3Runtime({
-    available: true,
     active: props.active,
-    createWorker,
+    loader: useModelLoader("supertonic3", { active: props.active }),
     text: TEXT,
     voice: "M1",
     language: "en",
@@ -265,18 +264,9 @@ function supertonic3Harness(): Harness {
   };
 }
 
-const BROWSER_SUPPORT: LocalBrowserSupport = {
-  isSupported: true,
-  isIOS: false,
-  message: null,
-  supportedModels: ["kokoro", "supertonic", "kitten", "paradee", "piper", "chatterbox"],
-  unsupportedModelMessages: {},
-};
-
 /** What each browser engine's request carries: its own voice and, where it has one, language. */
 const BROWSER_REQUEST_SETTINGS = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "Female", language: "en" },
   kitten: { voice: "Jasper" },
   paradee: { voice: "heart" },
   // A multi-speaker voice, the way the worker takes one.
@@ -292,13 +282,11 @@ function browserHarness(engine: BrowserEngineId): Harness {
   // at all, so its requests also prove the worker loads on demand.
   const view = renderHook(() => useBrowserEngineRuntimes({
     activeModel: "kokoro",
-    active: true,
-    retain: true,
-    browserSupport: BROWSER_SUPPORT,
+    loader: useModelLoader("kokoro"),
+    supportedModels: BROWSER_ENGINE_IDS,
     text: TEXT,
     savedVoices: {
       kokoro: "af_heart",
-      supertonic: "Female",
       kitten: "Bella",
       paradee: "heart",
       piper: "en_US-kristin-medium",
@@ -329,12 +317,7 @@ function browserHarness(engine: BrowserEngineId): Harness {
 }
 
 const HARNESSES: Array<[SurfaceEngineId, () => Harness]> = [
-  ["kokoro", () => browserHarness("kokoro")],
-  ["supertonic", () => browserHarness("supertonic")],
-  ["kitten", () => browserHarness("kitten")],
-  ["paradee", () => browserHarness("paradee")],
-  ["piper", () => browserHarness("piper")],
-  ["chatterbox", () => browserHarness("chatterbox")],
+  ...BROWSER_ENGINE_IDS.map((id): [BrowserEngineId, () => Harness] => [id, () => browserHarness(id)]),
   ["audio8", audio8Harness],
   ["supertonic3", supertonic3Harness],
   ["qwen3", qwen3Harness],
@@ -434,7 +417,7 @@ describe.each(HARNESSES)("%s EngineRuntime contract", (engine, createHarness) =>
     expect(next.error()).toBeUndefined();
   });
 
-  it.skipIf(!["kokoro", "supertonic", "kitten", "paradee", "piper", "chatterbox", "supertonic3"].includes(engine))(
+  it.skipIf(!["kokoro", "kitten", "paradee", "piper", "chatterbox", "supertonic3"].includes(engine))(
     "aborts a stopped request on its worker without closing the worker or reloading the model",
     async () => {
       const controller = new AbortController();
@@ -489,7 +472,7 @@ describe.each(HARNESSES)("%s EngineRuntime contract", (engine, createHarness) =>
     expect(healthy.error()).toBeUndefined();
   });
 
-  it.skipIf(["supertonic", "kitten", "paradee", "piper", "chatterbox"].includes(engine))("keeps the surface from generating while a request runs", async () => {
+  it.skipIf(["kitten", "paradee", "piper", "chatterbox"].includes(engine))("keeps the surface from generating while a request runs", async () => {
     await harness.ready();
     await waitFor(() => expect(harness.runtime().canGenerate).toBe(true));
 

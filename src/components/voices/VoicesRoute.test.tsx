@@ -18,6 +18,7 @@ vi.mock("../../contexts/Qwen3RuntimeContext", () => ({
 function session(): SynthesisSession {
   return {
     engines: {
+      isEngineAvailable: () => true,
       kokoroVoices: ["af_heart", "bm_george"],
       runtimes: {},
       surfaceEngineSettings: {},
@@ -46,7 +47,7 @@ describe("VoicesRoute", () => {
     );
     expect(await screen.findByText("George")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Design a voice" }));
-    expect(screen.getByText(/needs the desktop app and its model/)).toBeInTheDocument();
+    expect(screen.getByText(/needs the Qwen3 runtime/)).toBeInTheDocument();
   });
 
   it("enables design once a VoiceDesign model is installed", () => {

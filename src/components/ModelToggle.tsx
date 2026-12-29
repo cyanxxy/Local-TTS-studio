@@ -1,3 +1,4 @@
+import { INITIAL_MODEL_STATE } from "../constants";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
@@ -7,9 +8,7 @@ import { BROWSER_ENGINE_IDS, getEngine } from "../models/registry";
 interface ModelToggleProps {
   activeModel: ModelType;
   onModelChange: (model: ModelType) => void;
-  kokoroState: ModelState;
-  supertonicState: ModelState;
-  /** The load state of every other browser engine (Kitten, Paradee, Piper); one that is missing reads as not yet loaded. */
+  /** Missing entries represent engines that have not loaded yet. */
   modelStates?: Partial<Record<ModelType, ModelState>>;
   visibleModels?: readonly ModelType[];
   unavailableModels?: Partial<Record<ModelType, string>>;
@@ -42,14 +41,6 @@ interface MenuPosition {
   width: number;
   maxHeight: number;
 }
-
-const NOT_LOADED: ModelState = {
-  ready: false,
-  loading: false,
-  downloadProgress: 0,
-  error: null,
-  backend: null,
-};
 
 const EMPTY_DESKTOP_MODEL_OPTIONS: ModelToggleDesktopOption[] = [];
 
@@ -97,8 +88,6 @@ function StatusDot({ state, unavailable = false }: { state: ModelState; unavaila
 export function ModelToggle({
   activeModel,
   onModelChange,
-  kokoroState,
-  supertonicState,
   modelStates,
   visibleModels = BROWSER_ENGINE_IDS,
   unavailableModels,
@@ -115,17 +104,12 @@ export function ModelToggle({
   const hasSelectedDesktopModel = desktopModelOptions.some((option) => option.selected);
 
   const choices = useMemo<ModelChoice[]>(() => {
-    const browserStates: Partial<Record<ModelType, ModelState>> = {
-      ...modelStates,
-      kokoro: kokoroState,
-      supertonic: supertonicState,
-    };
     return [
       ...BROWSER_ENGINE_IDS
         .filter((id) => visibleModels.includes(id))
         .map((id) => {
           const engine = getEngine(id);
-          const state = browserStates[id] ?? NOT_LOADED;
+          const state = modelStates?.[id] ?? INITIAL_MODEL_STATE;
           return {
             id,
             label: engine.label,
@@ -145,7 +129,7 @@ export function ModelToggle({
         onSelect: option.onSelect,
       })),
     ];
-  }, [activeModel, desktopModelOptions, hasSelectedDesktopModel, kokoroState, modelStates, onModelChange, supertonicState, unavailableModels, visibleModels]);
+  }, [activeModel, desktopModelOptions, hasSelectedDesktopModel, modelStates, onModelChange, unavailableModels, visibleModels]);
 
   const selected = choices.find((choice) => choice.selected) ?? choices[0];
 

@@ -9,7 +9,7 @@ import {
   type ReusableGenerationSettings,
 } from "../lib/history/generationHistory";
 import { presetFromSelection, type SynthesisBase } from "../lib/studioSynthesis";
-import { getEngine, isBrowserEngineId, isDesktopInlineEngineId, type SurfaceEngineId } from "../models/registry";
+import { isSurfaceEngine, LEGACY_SUPERTONIC_MESSAGE, getEngine, isBrowserEngineId, isDesktopInlineEngineId, type SurfaceEngineId } from "../models/registry";
 import type { SynthesisSession } from "../shared/useSynthesisSessionState";
 import type { UseGenerationHistoryReturn } from "./useGenerationHistory";
 
@@ -155,11 +155,11 @@ export function useStudioHistory({ session, history }: UseStudioHistoryOptions):
     }
     switch (reusable.engineId) {
       case "kokoro":
+      case "kitten":
+      case "paradee":
+      case "piper":
+      case "chatterbox":
         engine.changeVoice(preset.voiceId);
-        break;
-      case "supertonic":
-        engine.changeVoice(preset.voiceId);
-        if (settings.language) engine.changeSupertonicLanguage(settings.language);
         break;
       case "audio8":
         engine.changeAudio8Voice(preset.voiceId);
@@ -202,6 +202,7 @@ export function useStudioHistory({ session, history }: UseStudioHistoryOptions):
 
   const reuse = useCallback(async (id: string) => {
     setError(null);
+    pendingReuseRef.current = null;
     try {
       const reusable = await reuseSettings(id);
       if (!reusable) {
@@ -209,6 +210,10 @@ export function useStudioHistory({ session, history }: UseStudioHistoryOptions):
         return;
       }
       const current = latest.current.session;
+      if (!isSurfaceEngine(reusable.engineId) || !current.engines.isEngineAvailable(reusable.engineId)) {
+        setError(reusable.engineId === "supertonic" ? LEGACY_SUPERTONIC_MESSAGE : "This generation used an engine that is not available.");
+        return;
+      }
       if (reusable.engineId === current.studio.engineId) {
         pendingReuseRef.current = null;
         applyReusable(reusable);

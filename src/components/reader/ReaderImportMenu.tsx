@@ -1,15 +1,10 @@
-import { memo, useCallback, useRef, useState, type ChangeEvent } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { FileUp, Link2, Loader2 } from "lucide-react";
 import { ViewportPopover } from "./ViewportPopover";
 import { POPOVER_CLASS, TOOL_BUTTON } from "./readerStyles";
 
-/** What the web Reader can parse itself; desktop imports go through the native picker. */
-const WEB_IMPORT_ACCEPT = ".epub,.txt,.md,.html,.htm";
-
 interface ReaderImportMenuProps {
-  /** Desktop-only document import (PDF/DOCX/images via LiteParse); absent on web builds. */
   onImportDocument?: () => void;
-  onImportFile?: (file: File) => Promise<void> | void;
   onImportUrl?: (url: string) => Promise<void> | void;
   isImportingDocument: boolean;
   /** Called after an article import succeeds, so its new entry can be shown. */
@@ -19,7 +14,6 @@ interface ReaderImportMenuProps {
 /** Imports a file or an article URL into the library. */
 export const ReaderImportMenu = memo(function ReaderImportMenu({
   onImportDocument,
-  onImportFile,
   onImportUrl,
   isImportingDocument,
   onArticleImported,
@@ -30,14 +24,6 @@ export const ReaderImportMenu = memo(function ReaderImportMenu({
   const [urlImportBusy, setUrlImportBusy] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const canImportFile = Boolean(onImportDocument || onImportFile);
-
-  const handleFilePick = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file) void onImportFile?.(file);
-  }, [onImportFile]);
 
   const handleUrlImport = useCallback(async () => {
     const url = urlInput.trim();
@@ -58,15 +44,6 @@ export const ReaderImportMenu = memo(function ReaderImportMenu({
 
   return (
     <div className="relative">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept={WEB_IMPORT_ACCEPT}
-        onChange={handleFilePick}
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden
-      />
       <button
         ref={buttonRef}
         type="button"
@@ -93,14 +70,13 @@ export const ReaderImportMenu = memo(function ReaderImportMenu({
           ariaLabel="Import document"
           onClose={() => setOpen(false)}
         >
-          {canImportFile && (
+          {onImportDocument && (
             <button
               type="button"
               disabled={isImportingDocument}
               onClick={() => {
                 setOpen(false);
-                if (onImportDocument) onImportDocument();
-                else fileInputRef.current?.click();
+                onImportDocument();
               }}
               className="flex w-full items-center gap-3 rounded-xl border border-border bg-text-primary/[0.04] px-3 py-2.5 text-left text-sm text-text-primary transition-colors hover:bg-text-primary/[0.07] disabled:cursor-default disabled:opacity-60"
             >
@@ -108,15 +84,13 @@ export const ReaderImportMenu = memo(function ReaderImportMenu({
               <span className="min-w-0">
                 <span className="block font-semibold">Choose a file…</span>
                 <span className="block text-xs text-text-muted">
-                  {onImportDocument
-                    ? "EPUB, PDF, text, Markdown, Office, or images"
-                    : "EPUB, text, Markdown, or HTML"}
+                  EPUB, PDF, text, Markdown, Office, or images
                 </span>
               </span>
             </button>
           )}
           {onImportUrl && (
-            <div className={canImportFile ? "mt-4 border-t border-border/50 pt-4" : undefined}>
+            <div className={onImportDocument ? "mt-4 border-t border-border/50 pt-4" : undefined}>
               <label className="block text-sm font-semibold text-text-secondary">
                 Article URL
                 <input

@@ -131,7 +131,7 @@ describe("useGenerationControl", () => {
         activeModel: "kokoro",
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
-        getWorker: options.getWorker ?? workerLookup({ kokoro: kokoroWorker, supertonic: { current: null } }),
+        getWorker: options.getWorker ?? workerLookup({ kokoro: kokoroWorker, kitten: { current: null } }),
         hardRestartModel: options.hardRestartModel ?? vi.fn(),
         player: createPlayerMock(),
         setShowPlayer: vi.fn(),
@@ -207,7 +207,7 @@ describe("useGenerationControl", () => {
         activeModel: "kokoro",
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
-        getWorker: workerLookup({ kokoro: { current: null }, supertonic: { current: null } }),
+        getWorker: workerLookup({ kokoro: { current: null }, kitten: { current: null } }),
         hardRestartModel,
         player,
         setShowPlayer: vi.fn(),
@@ -235,14 +235,14 @@ describe("useGenerationControl", () => {
     const tts = createTtsMock();
     const setShowPlayer = vi.fn();
     const kokoroWorker = { current: worker as unknown as Worker };
-    const supertonicWorker = { current: null as Worker | null };
+    const kittenWorker = { current: null as Worker | null };
 
     const { result } = renderHook(() =>
       useGenerationControl({
         activeModel: "kokoro",
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
-        getWorker: workerLookup({ kokoro: kokoroWorker, supertonic: supertonicWorker }),
+        getWorker: workerLookup({ kokoro: kokoroWorker, kitten: kittenWorker }),
         hardRestartModel: vi.fn(),
         player,
         setShowPlayer,
@@ -318,14 +318,14 @@ describe("useGenerationControl", () => {
     const tts = createTtsMock({ isGenerating: true });
     const setShowPlayer = vi.fn();
     const kokoroWorker = { current: worker as unknown as Worker };
-    const supertonicWorker = { current: null as Worker | null };
+    const kittenWorker = { current: null as Worker | null };
 
     const { result } = renderHook(() =>
       useGenerationControl({
         activeModel: "kokoro",
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
-        getWorker: workerLookup({ kokoro: kokoroWorker, supertonic: supertonicWorker }),
+        getWorker: workerLookup({ kokoro: kokoroWorker, kitten: kittenWorker }),
         hardRestartModel: vi.fn(),
         player,
         setShowPlayer,
@@ -354,7 +354,7 @@ describe("useGenerationControl", () => {
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
         hardRestartModel,
-        getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+        getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
         player: createPlayerMock({ segments: [segment] }),
         setShowPlayer: vi.fn(),
         text: "Hello world",
@@ -386,7 +386,7 @@ describe("useGenerationControl", () => {
         canGenerate: true,
         generationSettings: BASE_SETTINGS,
         hardRestartModel,
-        getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, supertonic: { current: null } }),
+        getWorker: workerLookup({ kokoro: { current: worker as unknown as Worker }, kitten: { current: null } }),
         player: createPlayerMock({ segments: [segment] }),
         setShowPlayer: vi.fn(),
         text: "Hello world",

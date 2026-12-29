@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createVoiceLibraryStore, type VoiceLibraryStore } from "../lib/voiceLibrary/store";
 import type { VoiceRecord } from "../lib/voiceLibrary/types";
 import { encodeWavPcm16 } from "../lib/wavCodec";
-import { filterVoices, useVoiceLibrary } from "./useVoiceLibrary";
+import { filterCatalog, libraryCatalogVoice } from "../lib/voiceLibrary/catalog";
+import { useVoiceLibrary } from "./useVoiceLibrary";
 
 const base = { schemaVersion: 1 as const, description: "", favorite: false, createdAt: 1 };
 const audio = { sampleRate: 24000, durationSec: 4, byteLength: 10, sha256: "a".repeat(64) };
@@ -16,23 +17,16 @@ const RECORDS: VoiceRecord[] = [
   { ...base, id: "d1", name: "Gravel", tags: [], updatedAt: 1, kind: "designed", design: { description: "Gravelly pirate", seed: 1, language: "English", previewText: "Arr." } },
 ];
 
-describe("filterVoices", () => {
-  it("orders favorites first, then by recency", () => {
-    expect(filterVoices(RECORDS).map((record) => record.id)).toEqual(["p2", "p1", "c1", "c2", "d1"]);
-  });
-
-  it("filters by kind, favorites, tags, engine and query", () => {
-    const ids = (filter: Parameters<typeof filterVoices>[1]) => filterVoices(RECORDS, filter).map((record) => record.id);
-    expect(ids({ kind: "cloned" })).toEqual(["c1", "c2"]);
+describe("saved voices in the catalog", () => {
+  const catalog = RECORDS.map((record) => libraryCatalogVoice(record));
+  it("orders favorites first and searches tags, transcripts and designs", () => {
+    const ids = (filter: Parameters<typeof filterCatalog>[1]) => filterCatalog(catalog, filter).map((v) => v.record?.id);
+    expect(ids({})).toEqual(["p2", "p1", "c1", "c2", "d1"]);
     expect(ids({ favoritesOnly: true })).toEqual(["p2"]);
-    expect(ids({ tags: ["WARM"] })).toEqual(["p1", "c1"]);
-    expect(ids({ tags: ["warm", "mine"] })).toEqual(["c1"]);
-    expect(ids({ engineId: "qwen3" })).toEqual(["p2", "c2", "d1"]);
+    expect(ids({ query: "WARM" })).toEqual(["p1", "c1"]);
     expect(ids({ engineId: "neutts" })).toEqual(["c1"]);
-    expect(ids({ engineId: "kokoro" })).toEqual(["p1"]);
     expect(ids({ query: " brown " })).toEqual(["c1"]);
     expect(ids({ query: "pirate" })).toEqual(["d1"]);
-    expect(ids({ query: "heart" })).toEqual(["p1"]);
   });
 });
 

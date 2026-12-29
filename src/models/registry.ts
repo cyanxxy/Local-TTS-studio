@@ -54,12 +54,14 @@ type RegisteredEngine = (typeof ENGINES)[keyof typeof ENGINES];
 
 export type EngineId = keyof typeof ENGINES;
 export type EngineDescriptorFor<Id extends EngineId> = (typeof ENGINES)[Id];
-/** Engines whose module workers every build can host; one is resident for both surfaces. */
+/** Engines in the renderer worker pool; one is resident for both surfaces. */
 export type BrowserEngineId = Extract<RegisteredEngine, { readonly picker: "browser" }>["id"];
 /** Engines a desktop surface can select in place of the browser model. */
 export type DesktopInlineEngineId = Extract<RegisteredEngine, { readonly picker: "desktop" }>["id"];
 /** Engines Studio or the Reader can drive. */
 export type SurfaceEngineId = BrowserEngineId | DesktopInlineEngineId;
+/** Pool membership is independent of whether the surface saves its own selection. */
+export type WorkerEngineId = BrowserEngineId | Extract<RegisteredEngine, { readonly runtime: "renderer-worker" }>["id"];
 /** Engines with a dedicated desktop setup page. */
 export type SetupPageEngineId = Extract<RegisteredEngine, { readonly setupPage: EngineSetupPage }>["id"];
 /** Engines that run on the loopback Rust bridge. */
@@ -97,6 +99,17 @@ function hasSetupPage(engine: RegisteredEngine): engine is Extract<RegisteredEng
 export const BROWSER_ENGINE_IDS: readonly BrowserEngineId[] = ENGINE_REGISTRY
   .filter(isBrowserEngine)
   .map((engine) => engine.id);
+
+export const WORKER_ENGINE_IDS: readonly WorkerEngineId[] = ENGINE_REGISTRY
+  .filter((engine) => engine.picker === "browser" || engine.runtime === "renderer-worker")
+  .map((engine) => engine.id);
+
+export function isSurfaceEngine(id: string): id is SurfaceEngineId {
+  return isBrowserEngineId(id) || isDesktopInlineEngineId(id);
+}
+
+export const LEGACY_SUPERTONIC_MESSAGE = "This voice uses Supertonic 2. Choose a Supertonic 3 voice to continue.";
+
 export const DESKTOP_INLINE_ENGINE_IDS: readonly DesktopInlineEngineId[] = ENGINE_REGISTRY
   .filter(isDesktopInlineEngine)
   .map((engine) => engine.id);

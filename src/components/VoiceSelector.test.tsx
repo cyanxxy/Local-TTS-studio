@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { MODELS } from "../constants";
 import { ViewportPopover } from "./reader/ViewportPopover";
 import { VoiceSelector } from "./VoiceSelector";
 
@@ -10,18 +9,6 @@ describe("VoiceSelector", () => {
     render(<VoiceSelector activeModel="kokoro" voice="af_heart" onVoiceChange={vi.fn()} kokoroVoices={[]} />);
 
     expect(screen.getByText(/Loading voices/)).toBeInTheDocument();
-  });
-
-  it("renders Supertonic voice buttons and calls onVoiceChange", () => {
-    const onVoiceChange = vi.fn();
-    render(<VoiceSelector activeModel="supertonic" voice="Female" onVoiceChange={onVoiceChange} kokoroVoices={[]} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Male" }));
-
-    expect(screen.getAllByRole("button")).toHaveLength(MODELS.supertonic.voices.length);
-    expect(screen.getByRole("button", { name: "Female" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Male" })).toHaveAttribute("aria-pressed", "false");
-    expect(onVoiceChange).toHaveBeenCalledWith("Male");
   });
 
   it("groups Kokoro voices, formats names, selects a voice, and closes on outside clicks", () => {

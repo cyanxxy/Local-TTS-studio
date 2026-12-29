@@ -1024,3 +1024,22 @@ export function buildAudioSignature(parts: {
   }
   return `v${READER_AUDIO_SIGNATURE_VERSION}.${parts.text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
 }
+
+export function normalizeDocumentRecords(records: readonly unknown[]): ReaderDocumentRecord[] {
+  const documents: ReaderDocumentRecord[] = [];
+  for (const record of records) {
+    if (
+      !record
+      || typeof record !== "object"
+      || typeof (record as Partial<ReaderDocumentRecord>).id !== "string"
+      || typeof (record as Partial<ReaderDocumentRecord>).title !== "string"
+      || typeof (record as Partial<ReaderDocumentRecord>).text !== "string"
+    ) continue;
+    try {
+      documents.push(normalizeReaderDocumentRecord(record as ReaderDocumentRecord));
+    } catch {
+      // A single damaged persistent value must not hide every healthy book.
+    }
+  }
+  return documents.sort((a, b) => b.lastOpenedAt - a.lastOpenedAt || b.updatedAt - a.updatedAt);
+}

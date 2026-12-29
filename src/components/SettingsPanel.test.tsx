@@ -11,7 +11,7 @@ describe("SettingsPanel", () => {
   it("renders cache action buttons when opened", () => {
     render(
       <SettingsPanel
-        activeModel="supertonic"
+        activeModel="kitten"
         busy={false}
         status={null}
         onClearCache={() => {}}
@@ -22,7 +22,7 @@ describe("SettingsPanel", () => {
     openPanel();
 
     expect(screen.getByText("Clear Model Cache")).toBeInTheDocument();
-    expect(screen.getByText("Re-download Supertonic")).toBeInTheDocument();
+    expect(screen.getByText("Re-download Kitten TTS 2")).toBeInTheDocument();
   });
 
   it("invokes handlers when clicking actions", () => {
@@ -68,7 +68,7 @@ describe("SettingsPanel", () => {
 
   it("reports whether Model storage is expanded (U11)", () => {
     render(
-      <SettingsPanel activeModel="supertonic" busy={false} status={null} onClearCache={() => {}} onRedownloadActive={() => {}} />,
+      <SettingsPanel activeModel="kitten" busy={false} status={null} onClearCache={() => {}} onRedownloadActive={() => {}} />,
     );
     const toggle = screen.getByRole("button", { name: "Model storage" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");

@@ -200,7 +200,7 @@ describe("ReaderLibraryWorkerClient", () => {
       lastOpenedAt: 100,
     };
     await client.request("saveDocument", [document]);
-    expect(await client.request("getDocument", [document.id])).toMatchObject(document);
+    expect(await client.request("listDocuments", [])).toMatchObject([document]);
 
     const [saveMainPort, saveRendererPort] = createPortPair();
     const saved = waitForPortResult(saveRendererPort);

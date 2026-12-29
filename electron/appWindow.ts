@@ -1,3 +1,4 @@
+import { registerWindowLifecycle } from "./windowLifecycle";
 import { app, BrowserWindow, nativeTheme, net, protocol, session, shell } from "electron";
 import path from "path";
 import { pathToFileURL } from "url";
@@ -70,17 +71,15 @@ export function createMainWindow({ isDev, appDirectory }: AppWindowOptions): Bro
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      // The playback clock, chunk scheduler, end-of-stream detection and Reader
-      // auto-advance all run off requestAnimationFrame. Chromium throttles rAF
-      // and timers hard once the window is hidden or occluded, which is exactly
-      // what a listener does with a text-to-speech reader — so opt out.
-      backgroundThrottling: false,
+      // Active playback and synthesis opt out through the preload bridge.
+      backgroundThrottling: true,
     },
   });
 
   win.once("ready-to-show", () => win.show());
 
   const target = isDev ? `${DEV_SERVER_URL}/desktop/studio` : getElectronAppUrl("/studio");
+  registerWindowLifecycle(win, target);
   // loadURL rejects on a navigation abort (e.g. the window is closed mid-load);
   // attach a handler so it is logged rather than surfacing as an unhandled
   // rejection on the main process.
@@ -120,6 +119,8 @@ export function registerSessionSecurity({ isDev, appDirectory }: AppWindowOption
   registerPermissionHandlers(isDev);
 }
 
+const EMBEDDER_POLICY = "require-corp";
+
 function registerRendererSecurityHeaders(isDev: boolean): void {
   session.defaultSession.webRequest.onHeadersReceived(
     {
@@ -128,9 +129,15 @@ function registerRendererSecurityHeaders(isDev: boolean): void {
     (details, callback) => {
       const isHtmlDocument = details.resourceType === "mainFrame";
       const responseHeaders = {
-        ...(details.responseHeaders ?? {}),
+        // Fetch lowercases the protocol's headers. Adding a second spelling
+        // creates a policy list, which Chromium rejects for isolated workers.
+        ...Object.fromEntries(
+          Object.entries(details.responseHeaders ?? {}).filter(
+            ([name]) => !/^cross-origin-(embedder|opener)-policy$/i.test(name),
+          ),
+        ),
         "Cross-Origin-Opener-Policy": ["same-origin"],
-        "Cross-Origin-Embedder-Policy": ["require-corp"],
+        "Cross-Origin-Embedder-Policy": [EMBEDDER_POLICY],
         ...(isHtmlDocument
           ? { "Content-Security-Policy": [buildContentSecurityPolicy(isDev)] }
           : {}),
@@ -145,13 +152,22 @@ function registerProductionAppProtocol(isDev: boolean, appDirectory: string): vo
   if (isDev) return;
 
   const distDir = path.join(appDirectory, "../dist");
-  protocol.handle(ELECTRON_APP_SCHEME, (request) => {
+  protocol.handle(ELECTRON_APP_SCHEME, async (request) => {
+    let resolvedPath: string;
     try {
-      const resolvedPath = resolveElectronAppPath(distDir, request.url);
-      return net.fetch(pathToFileURL(resolvedPath).toString());
+      resolvedPath = resolveElectronAppPath(distDir, request.url);
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
+
+    const response = await net.fetch(pathToFileURL(resolvedPath).toString());
+    if (!/\.m?js$/i.test(resolvedPath)) return response;
+
+    // Chromium can load app:// workers without running onHeadersReceived.
+    // Their scripts must carry the document's COEP before the worker starts.
+    const headers = new Headers(response.headers);
+    headers.set("Cross-Origin-Embedder-Policy", EMBEDDER_POLICY);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   });
 }
 

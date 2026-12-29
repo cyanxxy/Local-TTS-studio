@@ -55,8 +55,10 @@ describe("inference", () => {
 });
 
 describe("engine catalog", () => {
-  it("lists the voices of every engine, using runtime voices where the engine needs them", () => {
+  it("lists desktop voices and uses runtime voices where the engine needs them", () => {
     const catalog = buildEngineCatalog({ kokoro: ["af_heart", "bm_george"] }, new Set([engineVoiceKey("kokoro", "bm_george")]));
+    expect(catalog.some((voice) => voice.engineId === "supertonic")).toBe(false);
+    expect(catalog.some((voice) => voice.engineId === "supertonic3")).toBe(true);
     const kokoro = catalog.filter((voice) => voice.engineId === "kokoro");
     expect(kokoro.map((voice) => voice.voiceId)).toEqual(["af_heart", "bm_george"]);
     expect(kokoro[0]).toMatchObject({ origin: "engine", gender: "female", preset: { engineId: "kokoro", voiceId: "af_heart", mode: "preset" } });

@@ -1,3 +1,4 @@
+import { useBackgroundActivity } from "../hooks/useBackgroundActivity";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQwen3Runtime } from "../contexts/Qwen3RuntimeContext";
 import { useAppEnvironment } from "../hooks/useAppEnvironment";
@@ -31,7 +32,7 @@ import {
 } from "../lib/appState";
 import type { AppPage } from "../lib/appRouting";
 import { getReaderSectionText } from "../lib/readerDocument";
-import { getUnsupportedModelMessage, getWebGPUUnavailableModelMessages, isModelSupportedInBrowser, withoutUnavailableModels } from "../lib/browserSupport";
+import { getWebGPUUnavailableModelMessages } from "../lib/browserSupport";
 import { buildExportFileName } from "../lib/audioExportClient";
 import { describeSpeechPipeline } from "../lib/speechPipeline";
 import { isSpeechNormalizationSupported } from "../lib/text/normalize";
@@ -53,12 +54,6 @@ import type { CreatorEngineSupport } from "../components/CreatorToolsPanel";
 import { useStableCallback } from "../components/reader/useStableCallback";
 import type { SynthesisChunk, SynthesisRequest } from "./engineRuntime";
 import { engineSpeechLanguage, resolveSpeechPipelineSettings } from "./speechPipelineRuntime";
-
-export interface SynthesisSessionOptions {
-  enableDesktopRuntimes: boolean;
-  routeBasePath?: string;
-  createSupertonic3Worker?: () => Worker;
-}
 
 /**
  * The engines whose settings Studio owns and persists. Qwen3's settings live
@@ -90,28 +85,17 @@ function withCurrentSampling(saved: AppEngineSettings, current: AppEngineSetting
  * and session. The surfaces read it through `SynthesisSessionContext`; this
  * hook is the only place the pieces are wired together.
  */
-export function useSynthesisSessionState({
-  enableDesktopRuntimes,
-  routeBasePath = "",
-  createSupertonic3Worker,
-}: SynthesisSessionOptions) {
-  const environment = useAppEnvironment(enableDesktopRuntimes);
-  const { desktopRuntimesAvailable, browserSupport, debugProfiling, webgpuStatus } = environment;
-  const localInferenceSupported = browserSupport.isSupported;
-  // Why each browser model cannot run on this device. A model that needs WebGPU
-  // is ruled out once WebGPU is known to be missing, so no surface selects it
-  // and no worker is started for it.
-  const webgpuUnavailableModels = useMemo(
-    () => getWebGPUUnavailableModelMessages(webgpuStatus === null ? null : webgpuStatus.available),
+export function useSynthesisSessionState() {
+  const environment = useAppEnvironment();
+  const { audio8Available, supportedModels, debugProfiling, webgpuStatus } = environment;
+  // Keep unsupported models visible with a reason, but never start their workers.
+  const unavailableModels = useMemo(
+    () => getWebGPUUnavailableModelMessages(webgpuStatus?.available ?? null),
     [webgpuStatus],
   );
-  const unavailableModels = useMemo(
-    () => ({ ...browserSupport.unsupportedModelMessages, ...webgpuUnavailableModels }),
-    [browserSupport.unsupportedModelMessages, webgpuUnavailableModels],
-  );
-  const runnableBrowserSupport = useMemo(
-    () => withoutUnavailableModels(browserSupport, unavailableModels),
-    [browserSupport, unavailableModels],
+  const runnableModels = useMemo(
+    () => supportedModels.filter((model) => !(model in unavailableModels)),
+    [supportedModels, unavailableModels],
   );
   const { preferences, updatePreferences, resetPreferences } = useAppPreferences();
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
@@ -128,11 +112,7 @@ export function useSynthesisSessionState({
   const handleHistoryLeave = useCallback((from: AppPage) => {
     if (from === "reader") flushReaderAudioRef.current();
   }, []);
-  const { activePage, availableTabs: routeTabs, isReaderPage, isStudioPage, navigateToPage } = useAppRouting(
-    enableDesktopRuntimes,
-    routeBasePath,
-    handleHistoryLeave,
-  );
+  const { activePage, availableTabs: routeTabs, isReaderPage, isStudioPage, navigateToPage } = useAppRouting(handleHistoryLeave);
   const availableTabs = useMemo(() => routeTabs.filter((tab) => {
     if (tab.key === "neutts") return preferences.showNeuTTS;
     if (tab.key === "qwen3") return preferences.showQwen3TTS && qwen3Settings.available;
@@ -141,8 +121,8 @@ export function useSynthesisSessionState({
 
   const [text, setText] = useState(initialState.text);
   const [engineSettings, setEngineSettings] = useState<AppEngineSettings>(() => {
-    const { kokoro, supertonic, kitten, paradee, piper, chatterbox, audio8, supertonic3 } = getInitialEngineSettings();
-    return { kokoro, supertonic, kitten, paradee, piper, chatterbox, audio8, supertonic3 };
+    const { kokoro, kitten, paradee, piper, chatterbox, audio8, supertonic3 } = getInitialEngineSettings();
+    return { kokoro, kitten, paradee, piper, chatterbox, audio8, supertonic3 };
   });
   const [quality, setQuality] = useState(initialState.quality);
   const [showPlayer, setShowPlayer] = useState(false);
@@ -150,7 +130,6 @@ export function useSynthesisSessionState({
   const [importError, setImportError] = useState<string | null>(null);
   const { voice: audio8Voice } = engineSettings.audio8;
   const { voice: supertonic3Voice, language: supertonic3Language } = engineSettings.supertonic3;
-  const { language: supertonicLanguage } = engineSettings.supertonic;
 
   const readerLibrary = useReaderLibrary(initialState.text);
   const {
@@ -189,7 +168,6 @@ export function useSynthesisSessionState({
   const creator = useCreatorSettings({
     initialState: initialCreatorState,
     quality,
-    language: supertonicLanguage,
   });
 
   const clearExportError = useCallback(() => setExportError(null), []);
@@ -206,7 +184,7 @@ export function useSynthesisSessionState({
     browser,
     surfaceEngineSettings,
     desktopModelOptions,
-    desktopEngineAvailability,
+    isEngineAvailable,
     retireAllAudio,
     selectBrowserModel,
     putBackBrowserModel,
@@ -214,10 +192,8 @@ export function useSynthesisSessionState({
     changeEngineInput,
   } = useEngineOrchestrator({
     surface: isReaderPage ? "reader" : isStudioPage ? "studio" : null,
-    desktopRuntimesAvailable,
-    createSupertonic3Worker,
-    enableDesktopRuntimes,
-    browserSupport: runnableBrowserSupport,
+    audio8Available,
+    supportedModels: runnableModels,
     debugProfiling,
     initialState,
     text: synthesisText,
@@ -243,11 +219,6 @@ export function useSynthesisSessionState({
   }, []);
 
   const { setPlaybackRate } = player;
-  const isListeningEngineUsable = useCallback((engine: SurfaceEngineId) => (
-    isBrowserEngineId(engine)
-      ? isModelSupportedInBrowser(engine, runnableBrowserSupport)
-      : desktopEngineAvailability[engine]
-  ), [desktopEngineAvailability, runnableBrowserSupport]);
   // A book's remembered engine, voice, quality and speed belong to the
   // Reader. The values Studio had are set aside the first time the Reader
   // changes them and put back when Studio is shown again or a book without a
@@ -280,9 +251,6 @@ export function useSynthesisSessionState({
         case "chatterbox":
           patchEngineSettings(engine, { voice: profile.voice });
           break;
-        case "supertonic":
-          patchEngineSettings(engine, { voice: profile.voice, ...(profile.language ? { language: profile.language } : {}) });
-          break;
         case "supertonic3":
           patchEngineSettings(engine, { voice: profile.voice, ...(profile.language ? { language: profile.language } : {}) });
           break;
@@ -305,7 +273,7 @@ export function useSynthesisSessionState({
     surfaceEngineSettings,
     quality,
     playbackRate: player.playbackRate,
-    isEngineUsable: isListeningEngineUsable,
+    isEngineUsable: isEngineAvailable,
     apply: applyListeningProfile,
     updateListening: readerLibrary.updateActiveListening,
   });
@@ -360,9 +328,10 @@ export function useSynthesisSessionState({
   }, [selectBrowserModel]);
 
   const handleReaderModelChange = useCallback((model: ModelType) => {
+    if (!isEngineAvailable(model)) return;
     selectBrowserModel("reader", model);
     rememberListening({ engine: model });
-  }, [rememberListening, selectBrowserModel]);
+  }, [isEngineAvailable, rememberListening, selectBrowserModel]);
 
   const handleReaderPlaybackRateChange = useCallback((rate: number) => {
     setPlaybackRate(rate);
@@ -565,14 +534,11 @@ export function useSynthesisSessionState({
     handleTextChange(nextText);
   }, [dropKeptStudioAudio, handleTextChange, isStudioPage]);
 
-  const documentsBridge = desktopRuntimesAvailable
-    ? window.electron?.documents
-    : undefined;
+  const documentsBridge = window.electron?.documents;
 
   const {
     isImportingDocument,
     importDocument: handleImportDocument,
-    importReaderFile: handleImportReaderFile,
     importReaderUrl: handleImportReaderUrl,
   } = useDocumentImport({
     documentsBridge,
@@ -609,14 +575,6 @@ export function useSynthesisSessionState({
     if (readerEngineHas("supertonic3")) rememberListening({ voice: nextVoice });
   }, [changeEngineInput, patchEngineSettings, readerEngineHas, rememberListening, supertonic3Voice]);
 
-  // The language shapes Supertonic 2 audio like its voice does, so it goes
-  // through the same save-then-clear path rather than being set directly.
-  const handleSupertonicLanguageChange = useCallback((nextLanguage: string) => {
-    if (nextLanguage === supertonicLanguage) return;
-    changeEngineInput("supertonic", () => patchEngineSettings("supertonic", { language: nextLanguage }));
-    if (readerEngineHas("supertonic")) rememberListening({ language: nextLanguage });
-  }, [changeEngineInput, patchEngineSettings, readerEngineHas, rememberListening, supertonicLanguage]);
-
   const handleSupertonic3LanguageChange = useCallback((nextLanguage: string) => {
     if (nextLanguage === supertonic3Language) return;
     changeEngineInput("supertonic3", () => patchEngineSettings("supertonic3", { language: nextLanguage }));
@@ -649,7 +607,7 @@ export function useSynthesisSessionState({
   // The Voice Library sends a voice to Studio or the Reader: engine, voice and
   // settings in one step. Language only applies to the engines that have one.
   const patchVoice = useCallback((engine: AppEngineId, patch: { voice?: string; language?: string }) => {
-    const accepted = engine === "supertonic" || engine === "supertonic3" ? patch : { voice: patch.voice };
+    const accepted = engine === "supertonic3" ? patch : { voice: patch.voice };
     setEngineSettings((current) => ({
       ...current,
       [engine]: parseEngineSettings(engine, { ...current[engine], ...accepted }),
@@ -659,7 +617,7 @@ export function useSynthesisSessionState({
   const applyVoice = useVoiceApplier({
     selectBrowserModel,
     selectDesktopModel,
-    desktopEngineAvailability,
+    isEngineAvailable,
     patchVoice,
     setSpeed: creator.onSpeedChange,
     navigate: handlePageNavigation,
@@ -720,6 +678,10 @@ export function useSynthesisSessionState({
     onStart: clearExportError,
   });
 
+  useBackgroundActivity(player.isPlaying || audioExport.isExporting || audiobookRunning
+    || readerGenerateWaiting || browser.isRetakingSegment
+    || Object.values(runtimes).some((runtime) => runtime.isGenerating));
+
   const captionStyle = creator.captionStyle;
   const exportPost = creator.exportOptions.post;
   const handleDownloadCaptions = useCallback((format: "srt" | "vtt" | "json") => {
@@ -751,8 +713,7 @@ export function useSynthesisSessionState({
   }, [quality, studioBackend, studioEngineId, surfaceEngineSettings]);
 
   const isUsingWasmFallback = currentModelState.ready && currentModelState.backend === "wasm";
-  const showWasmBadge = localInferenceSupported
-    && visibleEngineId !== null
+  const showWasmBadge = visibleEngineId !== null
     && visibleEngineId !== "qwen3"
     && visibleEngineId !== "audio8"
     // Paradee and Piper run on the CPU by design; there is no GPU path to miss.
@@ -764,8 +725,7 @@ export function useSynthesisSessionState({
     : null;
   const showSingleThreadedNote = showWasmBadge && !window.crossOriginIsolated;
   // A chosen model the device cannot run explains itself while another runs in its place.
-  const activeModelSupportMessage = getUnsupportedModelMessage(activeModel, browserSupport)
-    ?? (webgpuUnavailableModels[chosenModel] ?? null);
+  const activeModelSupportMessage = unavailableModels[chosenModel] ?? null;
 
   const handleTogglePlayback = useCallback(() => void togglePlay(), [togglePlay]);
   useAppShortcuts({
@@ -818,10 +778,9 @@ export function useSynthesisSessionState({
     activePage,
     isReaderPage,
     isStudioPage,
-    routeBasePath,
     tabs: availableTabs,
     navigate: handlePageNavigation,
-  }), [activePage, availableTabs, handlePageNavigation, isReaderPage, isStudioPage, routeBasePath]);
+  }), [activePage, availableTabs, handlePageNavigation, isReaderPage, isStudioPage]);
   /** What the header and footer say about the visible surface. */
   const chrome = useMemo(() => ({
     visibleError,
@@ -853,6 +812,8 @@ export function useSynthesisSessionState({
     creator,
     creatorEngineSupport,
     engines: {
+      isEngineAvailable,
+      runnableModels,
       activeModel,
       runtimes,
       audio8,
@@ -872,8 +833,6 @@ export function useSynthesisSessionState({
       unavailableModels,
       chatterbox: engineSettings.chatterbox,
       changeChatterbox: handleChatterboxChange,
-      supertonicLanguage,
-      changeSupertonicLanguage: handleSupertonicLanguageChange,
       supertonic3Voice,
       supertonic3Language,
       supertonic3Seed: engineSettings.supertonic3.seed,
@@ -915,7 +874,6 @@ export function useSynthesisSessionState({
     documents: {
       isImporting: isImportingDocument,
       importDocument: handleImportDocument,
-      importReaderFile: handleImportReaderFile,
       importReaderUrl: handleImportReaderUrl,
     },
   };

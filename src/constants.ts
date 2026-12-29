@@ -1,4 +1,12 @@
-import type { CreatorPresetId, ExportAudioFormat, ExportSampleRate } from "./types";
+import type { ModelState, CreatorPresetId, ExportAudioFormat, ExportSampleRate } from "./types";
+
+export const INITIAL_MODEL_STATE: ModelState = {
+  ready: false,
+  loading: false,
+  downloadProgress: 0,
+  error: null,
+  backend: null,
+};
 
 export const KOKORO_MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
 export const KOKORO_MODEL_REVISION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231";
@@ -15,7 +23,7 @@ export const SUPERTONIC3_LANGUAGES = [
 // Renderer-facing display metadata for the desktop-only Audio8 runtime. The
 // asset table, pinned revisions, cache layout, and canonical voice ids live in
 // `electron/audio8Model.ts`; the renderer cannot import that module without
-// dragging the desktop download machinery into the web bundle, so
+// dragging the desktop download machinery into the renderer bundle, so
 // `vite.audio8Catalogue.test.ts` guards that these two lists stay in agreement.
 export const AUDIO8_MODEL_URL = "https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4";
 /** Cold-load download size, rounded for UI copy. Verified against the asset table. */

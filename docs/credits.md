@@ -5,7 +5,7 @@ Open TTS is a shell around other people's research. The models and runtimes are 
 | Project | Role in Open TTS |
 |---|---|
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad | Default model, via the [`onnx-community`](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) export and [`kokoro-js`](https://github.com/hexgrad/kokoro) |
-| [Supertonic](https://huggingface.co/Supertone) by Supertone | Supertonic 2 (web) and 3 (desktop) |
+| [Supertonic](https://huggingface.co/Supertone) by Supertone | Supertonic 3 and the Supertonic 2 benchmark |
 | [Kitten TTS 2](https://huggingface.co/KittenML/kitten-tts-2-nano) (Pico, Nano, Mini) by KittenML | Small English models (Apache-2.0) |
 | [Paradee-8M](https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.0) by Sahil Mahendrakar | 9 MB voice distilled from Kokoro `af_heart` (Apache-2.0) |
 | [Piper](https://github.com/rhasspy/piper) voices by rhasspy | English voices from [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) (MIT); LibriVox and LJ Speech datasets are public domain, and **LibriTTS** by Zen et al. ([OpenSLR 60](https://www.openslr.org/60/)) is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |

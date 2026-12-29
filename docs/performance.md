@@ -1,6 +1,6 @@
 # Performance Benchmarks
 
-Open TTS includes a reproducible inference-speed benchmark that runs the same browser Web Worker inference path used by the app. It covers Kokoro, Supertonic 2, and Supertonic 3 (`--model both` is Kokoro plus Supertonic 2; `--model all` is every browser runtime); it does not benchmark Kitten, Paradee, Piper, Chatterbox Turbo, Audio8, Qwen, or NeuTTS. Run `npm run eval:inference -- --help` for every option.
+The benchmark runs Kokoro and Supertonic 3 workers in a hidden Electron window. It also retains Supertonic 2 for comparison with historical results. Use `--model both` for Kokoro and Supertonic 2 or `--model all` for all three. Run `npm run eval:inference -- --help` for every option.
 
 ```bash
 npm run eval:inference
@@ -91,4 +91,4 @@ npm run test
 npm run build
 ```
 
-For desktop releases, also run `npm run build:desktop` on each supported provider platform, or build the packaged artifact with `npm run dist`.
+Run these checks on each supported platform. Use `npm run dist` to build the packaged artifact.

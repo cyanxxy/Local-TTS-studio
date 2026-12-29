@@ -39,7 +39,7 @@ import {
   listReaderDocuments,
   MAX_READER_AUDIO_MEMORY_CACHE_BYTES,
   MAX_READER_AUDIO_MEMORY_CACHE_ENTRIES,
-  mergeReaderDocumentEdits,
+  READER_LIBRARY_UNAVAILABLE,
   saveCachedReaderAudio,
   saveReaderDocument,
   saveReaderProgress,
@@ -227,9 +227,6 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   const documentSaveTimersRef = useRef(new Map<string, number>());
   const memoryAudioRef = useRef(new Map<string, CachedReaderAudio>());
   const inFlightSavesRef = useRef(new Set<Promise<void>>());
-  // The version of each book this tab last read from or wrote to storage: the
-  // base a save merges another tab's edits against.
-  const storedBaseRef = useRef(new Map<string, ReaderDocumentRecord>());
   const documentSaveChainsRef = useRef(new Map<string, Promise<void>>());
   // Books being (or already) deleted: a save that was queued before the delete
   // must not write the book back, nor remember it as stored.
@@ -270,29 +267,12 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     return tracked;
   }, [reportError]);
 
-  // Saves of one book run one at a time, each against the version the one
-  // before stored, so a merge never mistakes this tab's own earlier save for
-  // another tab's edit. With none in flight the write is issued at once, which
-  // a page-teardown flush relies on.
+  // Keep writes ordered per book and send the first immediately for teardown.
   const saveDocument = useCallback((document: ReaderDocumentRecord): Promise<void> => {
     const chains = documentSaveChainsRef.current;
     const write = async () => {
       if (deletedIdsRef.current.has(document.id)) return;
-      const stored = await saveReaderDocument(document, storedBaseRef.current.get(document.id) ?? null);
-      if (deletedIdsRef.current.has(document.id)) return;
-      storedBaseRef.current.set(document.id, stored);
-      if (stored === document) return;
-      // Another tab's edits were merged in. Carry them into this tab's copy,
-      // over anything edited here since this save was issued.
-      const current = documentsRef.current.find((entry) => entry.id === document.id);
-      if (!current) return;
-      const next = current === document ? stored : mergeReaderDocumentEdits(document, current, stored);
-      const nextDocuments = sortDocuments([
-        next,
-        ...documentsRef.current.filter((entry) => entry.id !== document.id),
-      ]);
-      documentsRef.current = nextDocuments;
-      setDocuments(nextDocuments);
+      await saveReaderDocument(document);
     };
     const previous = chains.get(document.id);
     const save = previous ? previous.catch(() => undefined).then(write) : write();
@@ -313,7 +293,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
   // is stored as its own small record instead of rewriting the whole book.
   const persistProgress = useCallback((document: ReaderDocumentRecord) => {
     if (!persistent || deletedIdsRef.current.has(document.id)) return;
-    void trackSave(saveReaderProgress(document.id, document.progress, document));
+    void trackSave(saveReaderProgress(document.id, document.progress));
   }, [persistent, trackSave]);
 
   const replaceDocument = useCallback((document: ReaderDocumentRecord, persist = true) => {
@@ -347,7 +327,6 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
           const initialized = await initializePersistentReaderLibrary(seedText);
           loaded = initialized.documents;
           activeId = initialized.activeDocumentId;
-          if (!cancelled) storedBaseRef.current = new Map(loaded.map((document) => [document.id, document]));
         } else {
           const seed = createReaderDocument({ text: seedText, sourceType: "text" });
           loaded = [seed];
@@ -359,7 +338,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
           documentsRef.current = sortDocuments(loaded);
           activeDocumentIdRef.current = activeId;
           setActiveDocumentIdState(activeId);
-          setError(null);
+          setError(persistent ? null : READER_LIBRARY_UNAVAILABLE);
         }
       } catch (cause) {
         if (!cancelled) {
@@ -387,7 +366,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
    * flush before it closes the Reader worker. Draining the timers first makes
    * a second call a no-op, so overlapping teardown paths cannot double-write.
    */
-  const flushPendingWrites = useCallback((): Promise<void> => {
+  const flushPendingWrites = useCallback((checkpoint = false): Promise<void> => {
     const pendingTextIds = new Set([
       ...pendingTextStructureIdsRef.current,
       ...textSaveTimersRef.current.keys(),
@@ -398,20 +377,24 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
       ...progressSaveTimersRef.current.keys(),
       ...documentSaveTimersRef.current.keys(),
     ]);
-    for (const timer of textSaveTimersRef.current.values()) window.clearTimeout(timer);
-    for (const timer of progressSaveTimersRef.current.values()) window.clearTimeout(timer);
-    for (const timer of documentSaveTimersRef.current.values()) window.clearTimeout(timer);
-    textSaveTimersRef.current.clear();
-    pendingTextStructureIdsRef.current.clear();
-    progressSaveTimersRef.current.clear();
-    documentSaveTimersRef.current.clear();
+    // A Windows sign-out can be cancelled. Save a snapshot, keeping the live
+    // edit timers and audio cache intact if the session continues.
+    if (!checkpoint) {
+      for (const timer of textSaveTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of progressSaveTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of documentSaveTimersRef.current.values()) window.clearTimeout(timer);
+      textSaveTimersRef.current.clear();
+      pendingTextStructureIdsRef.current.clear();
+      progressSaveTimersRef.current.clear();
+      documentSaveTimersRef.current.clear();
 
-    // Before the in-flight set is read below, so what they write is awaited.
-    for (const handler of [...flushHandlersRef.current]) {
-      try {
-        handler();
-      } catch (cause) {
-        reportError(cause);
+      // Before the in-flight set is read below, so what they write is awaited.
+      for (const handler of [...flushHandlersRef.current]) {
+        try {
+          handler();
+        } catch (cause) {
+          reportError(cause);
+        }
       }
     }
 
@@ -458,8 +441,7 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     // Quitting the desktop app blocks the window teardown, so `pagehide` never
     // runs; main asks for the flush instead and waits for this promise.
     const bridge = typeof window !== "undefined" ? window.electron?.readerLibrary : undefined;
-    if (!bridge?.subscribeFlushRequests) return;
-    return bridge.subscribeFlushRequests(() => flushPendingWrites());
+    return bridge?.subscribeFlushRequests(flushPendingWrites);
   }, [flushPendingWrites]);
 
   const activeDocument = useMemo(
@@ -553,7 +535,6 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
       }
       throw cause;
     }
-    storedBaseRef.current.delete(id);
     if (placeholder) await saveDocument(placeholder);
     if (replacement) await setActiveReaderDocumentId(replacement.id);
   }, [persistDocument, persistent, saveDocument]);
@@ -704,6 +685,11 @@ export function useReaderLibrary(seedText: string): UseReaderLibraryReturn {
     document.addEventListener("visibilitychange", flushWhenHidden);
     return () => document.removeEventListener("visibilitychange", flushWhenHidden);
   }, [flushProgress]);
+
+  useEffect(() => window.electron?.subscribeReaderCheckpoint?.((reason) => {
+    if (reason === "hidden") flushProgress();
+    else void flushPendingWrites(true);
+  }), [flushPendingWrites, flushProgress]);
 
   const addBookmark = useCallback((input: { label: string; textOffset: number; positionSec: number }) => {
     const current = documentsRef.current.find((document) => document.id === activeDocumentIdRef.current);

@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import WebApp from "../apps/web/WebApp";
 import { SynthesisApp } from "./SynthesisApp";
 import { useGenerationControl } from "../hooks/useGenerationControl";
 import { useModelLoader } from "../hooks/useModelLoader";
@@ -60,12 +59,7 @@ const mock = vi.hoisted(() => {
       isStudioPage: true,
       navigateToPage: vi.fn(),
     },
-    browserSupport: {
-      isSupported: true,
-      message: null as string | null,
-      supportedModels: ["kokoro", "supertonic"],
-      unsupportedModelMessages: {} as Record<string, string>,
-    },
+    supportedModels: ["kokoro", "kitten"],
     initialAppState: {
       model: "kokoro",
       text: "Initial script with enough text.",
@@ -91,9 +85,9 @@ const mock = vi.hoisted(() => {
     },
     readerError: null as Error | null,
     modelLoader: {
-      states: { kokoro: readyState, supertonic: readyState } as Partial<Record<ModelType, ModelState>>,
+      states: { kokoro: readyState, kitten: readyState } as Partial<Record<ModelType | "supertonic3", ModelState>>,
       getWorker: vi.fn(() => null),
-      voices: { kokoro: ["af_heart", "af_bella"], supertonic: [] as string[] } as Partial<Record<ModelType, string[]>>,
+      voices: { kokoro: ["af_heart", "af_bella"], kitten: [] as string[] } as Partial<Record<ModelType, string[]>>,
       getWorkerLease: vi.fn(() => null),
       acquireWorker: vi.fn(),
       hardRestartModel: vi.fn(),
@@ -362,18 +356,9 @@ vi.mock("../lib/appState", () => ({
   persistEngineSettings: mock.persistEngineSettings,
 }));
 
-vi.mock("../lib/browserSupport", () => ({
-  getLocalBrowserSupport: () => mock.browserSupport,
-  getDefaultSupportedModel: (support: { supportedModels: readonly string[] }) => support.supportedModels[0],
-  getUnsupportedModelMessage: (model: string) => mock.browserSupport.unsupportedModelMessages[model] ?? null,
-  isModelSupportedInBrowser: (model: string, support: { supportedModels: readonly string[] }) => support.supportedModels.includes(model),
-  withoutUnavailableModels: (
-    support: { supportedModels: readonly string[] },
-    unavailable: Record<string, string>,
-  ) => ({ ...support, supportedModels: support.supportedModels.filter((model) => !(model in unavailable)) }),
-  getWebGPUUnavailableModelMessages: (available: boolean | null) => (
-    available === false ? { chatterbox: "Chatterbox Turbo needs WebGPU, which this device does not provide." } : {}
-  ),
+vi.mock("../models/registry", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../models/registry")>(),
+  get BROWSER_ENGINE_IDS() { return mock.supportedModels; },
 }));
 
 vi.mock("../lib/webgpu", () => ({
@@ -400,16 +385,16 @@ vi.mock("../components/TextInput", () => ({
 vi.mock("../components/ModelToggle", () => ({
   ModelToggle: ({
     onModelChange,
-    visibleModels = ["kokoro", "supertonic"],
+    visibleModels = ["kokoro", "kitten"],
     desktopModelOptions = [],
   }: {
-    onModelChange: (model: "kokoro" | "supertonic") => void;
-    visibleModels?: readonly ("kokoro" | "supertonic")[];
+    onModelChange: (model: "kokoro" | "kitten") => void;
+    visibleModels?: readonly ("kokoro" | "kitten")[];
     desktopModelOptions?: Array<{ key: string; selected?: boolean; onSelect: () => void }>;
   }) => (
     <div>
-      {visibleModels.includes("supertonic") && (
-        <button type="button" onClick={() => onModelChange("supertonic")}>switch-supertonic</button>
+      {visibleModels.includes("kitten") && (
+        <button type="button" onClick={() => onModelChange("kitten")}>switch-kitten</button>
       )}
       {desktopModelOptions.map((option) => (
         <button key={option.key} type="button" onClick={option.onSelect}>
@@ -469,10 +454,6 @@ vi.mock("../components/Controls", () => ({
   Controls: () => <div data-testid="controls" />,
 }));
 
-vi.mock("../components/DownloadProgress", () => ({
-  DownloadProgress: () => <div data-testid="download-progress" />,
-}));
-
 vi.mock("../components/SettingsPanel", () => ({
   SettingsPanel: ({ onClearCache, onRedownloadActive }: {
     onClearCache: () => void;
@@ -529,7 +510,6 @@ vi.mock("../components/AdvancedReaderPage", () => {
     text,
     onTextChange,
     onImportDocument,
-    onImportFile,
     onImportUrl,
     isImportingDocument,
     onModelChange,
@@ -563,10 +543,9 @@ vi.mock("../components/AdvancedReaderPage", () => {
     text: string;
     onTextChange: (value: string) => void;
     onImportDocument?: () => void;
-    onImportFile?: (file: File) => void;
     onImportUrl?: (url: string) => Promise<void>;
     isImportingDocument?: boolean;
-    onModelChange: (model: "kokoro" | "supertonic") => void;
+    onModelChange: (model: "kokoro" | "kitten") => void;
     onVoiceChange: (voice: string) => void;
     onQualityChange: (value: number) => void;
     onPlaybackRateChange: (rate: number) => void;
@@ -614,7 +593,6 @@ vi.mock("../components/AdvancedReaderPage", () => {
           reader-import{isImportingDocument ? "-busy" : ""}
         </button>
       )}
-      {onImportFile && <button type="button">reader-file-import</button>}
       {onImportUrl && (
         <button type="button" onClick={() => void onImportUrl("https://example.com").catch(() => undefined)}>
           reader-url-import
@@ -634,7 +612,7 @@ vi.mock("../components/AdvancedReaderPage", () => {
       >
         reader-edit-finish
       </button>
-      <button type="button" onClick={() => onModelChange("supertonic")}>reader-model</button>
+      <button type="button" onClick={() => onModelChange("kitten")}>reader-model</button>
       <button type="button" onClick={() => onVoiceChange("af_bella")}>reader-voice</button>
       <button type="button" onClick={() => onQualityChange(6)}>reader-quality</button>
       <button type="button" onClick={() => onPlaybackRateChange(1.5)}>reader-rate</button>
@@ -690,12 +668,7 @@ function resetMockState() {
     isStudioPage: true,
     navigateToPage: vi.fn(),
   };
-  mock.browserSupport = {
-    isSupported: true,
-    message: null,
-    supportedModels: ["kokoro", "supertonic"],
-    unsupportedModelMessages: {},
-  };
+  mock.supportedModels = ["kokoro", "kitten"];
   mock.initialAppState = {
     model: "kokoro",
     text: "Initial script with enough text.",
@@ -717,8 +690,8 @@ function resetMockState() {
   mock.readerError = null;
   mock.modelLoader = {
     ...mock.modelLoader,
-    states: { kokoro: mock.readyState, supertonic: mock.readyState },
-    voices: { kokoro: ["af_heart", "af_bella"], supertonic: [] },
+    states: { kokoro: mock.readyState, kitten: mock.readyState, supertonic3: mock.readyState },
+    voices: { kokoro: ["af_heart", "af_bella"], kitten: [] },
     getWorkerLease: vi.fn(() => null),
     hardRestartModel: vi.fn(),
     loadModel: vi.fn(),
@@ -893,15 +866,15 @@ function kokoroReaderSignature(text: string, voice = "af_heart"): string {
   return buildAudioSignature({ text, model: "kokoro", ...parts });
 }
 
-/** The signature the Reader stores for Supertonic 2 audio made with the mocked Creator settings. */
+/** The signature the Reader stores for Supertonic 3 audio made with the mocked Creator settings. */
 function supertonicReaderSignature(text: string, language: string): string {
-  const parts = engineSignatureParts("supertonic", {
-    settings: { voice: "Female", language },
+  const parts = engineSignatureParts("supertonic3", {
+    settings: { voice: "M1", language, seed: null },
     tuning: mock.creator.generationSettings,
     quality: 5,
   });
-  if (!parts) throw new Error("Supertonic 2 always has a signature.");
-  return buildAudioSignature({ text, model: "supertonic", ...parts });
+  if (!parts) throw new Error("Supertonic 3 always has a signature.");
+  return buildAudioSignature({ text, model: "supertonic3", ...parts });
 }
 
 function showOptionalDesktopModels() {
@@ -933,14 +906,24 @@ describe("SynthesisApp", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
+  it("keeps a retained Reader worker failure off Studio", async () => {
+    mock.initialAppState.desktopModels = { studio: null, reader: "supertonic3" };
+    mock.modelLoader.states.supertonic3 = { ...mock.readyState, ready: false, error: "Reader failure" };
+    render(<SynthesisApp />);
+    await screen.findByText("No GPU available");
+    expect(screen.queryByText("Preparing Model")).toBeNull();
+    expect(screen.queryByText("Failed")).toBeNull();
+  });
+
   it("orchestrates the supported studio page interactions", async () => {
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     expect(screen.getByText("Open TTS")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "studio-desktop-supertonic3" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "studio-desktop-supertonic3" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("No GPU available")).toBeInTheDocument());
     expect(screen.getByText("CPU mode")).toBeInTheDocument();
 
@@ -954,9 +937,9 @@ describe("SynthesisApp", () => {
     expect(mock.generation.resetGeneratedAudio).toHaveBeenCalled();
 
     expect(screen.getByTestId("controls-quality-range")).toHaveTextContent("none");
-    fireEvent.click(screen.getByRole("button", { name: "switch-supertonic" }));
-    expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("supertonic");
-    expect(screen.getByTestId("controls-quality-range")).toHaveTextContent("1-20");
+    fireEvent.click(screen.getByRole("button", { name: "switch-kitten" }));
+    expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("kitten");
+    expect(screen.getByTestId("controls-quality-range")).toHaveTextContent("none");
 
     fireEvent.click(screen.getByRole("button", { name: "voice-bella" }));
     fireEvent.click(screen.getByRole("button", { name: "quality-up" }));
@@ -1001,7 +984,7 @@ describe("SynthesisApp", () => {
     });
     mock.readerLibrary.documents = [readerDocument];
     mock.readerLibrary.activeDocument = readerDocument;
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     const studio = screen.getByRole("textbox", { name: "script" });
     fireEvent.change(studio, { target: { value: "A new Studio-only script." } });
 
@@ -1011,7 +994,7 @@ describe("SynthesisApp", () => {
       isReaderPage: true,
       isStudioPage: false,
     };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     expect(await screen.findByTestId("reader-text-value")).toHaveTextContent(readerDocument.text);
     fireEvent.click(screen.getByRole("button", { name: "reader-text" }));
     expect(mock.readerLibrary.updateActiveText).toHaveBeenCalledWith(
@@ -1030,12 +1013,12 @@ describe("SynthesisApp", () => {
       isReaderPage: false,
       isStudioPage: true,
     };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     expect(screen.getByRole("textbox", { name: "script" })).toHaveValue("A new Studio-only script.");
   });
 
   it("puts the page in the main landmark, with the header and footer outside it", () => {
-    render(<WebApp />);
+    render(<SynthesisApp />);
     const main = screen.getByRole("main");
     expect(within(main).getByRole("textbox", { name: "script" })).toBeInTheDocument();
     expect(within(main).queryByRole("banner")).not.toBeInTheDocument();
@@ -1043,7 +1026,7 @@ describe("SynthesisApp", () => {
   });
 
   it("switches Studio to Dialogue mode and back without losing the single-voice script", async () => {
-    render(<WebApp />);
+    render(<SynthesisApp />);
     expect(screen.getByRole("textbox", { name: "script" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generation History/ })).toBeInTheDocument();
     // Dialogue mode mounts the first time it is shown, not hidden with Studio.
@@ -1066,10 +1049,10 @@ describe("SynthesisApp", () => {
 
   it("supports Audio8 local generation in both Studio and Reader", async () => {
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
 
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-audio8" }));
     expect(screen.getByRole("button", { name: "studio-desktop-audio8-selected" })).toBeInTheDocument();
@@ -1088,7 +1071,7 @@ describe("SynthesisApp", () => {
       isReaderPage: true,
       isStudioPage: false,
     };
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-audio8" }));
     expect(screen.getByRole("button", { name: "reader-desktop-audio8-selected" })).toBeInTheDocument();
     expect(screen.getByTestId("reader-desktop-voice")).toHaveTextContent("Clara");
@@ -1110,10 +1093,10 @@ describe("SynthesisApp", () => {
     const book = createReaderDocument({ id: "keeper-book", text: "A book to read after Studio." });
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
 
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     // The Reader emptied the player; what it holds now is not Studio's.
@@ -1121,7 +1104,7 @@ describe("SynthesisApp", () => {
     mock.player.restoreAudioCache.mockClear();
 
     mock.routing = { ...mock.routing, activePage: "studio", isReaderPage: false, isStudioPage: true };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await waitFor(() => expect(mock.player.restoreAudioCache).toHaveBeenCalledWith(studioChunks, {
       currentTime: 2.5,
       playbackRate: 1.5,
@@ -1134,7 +1117,7 @@ describe("SynthesisApp", () => {
       mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
     };
     const desktopBridge = () => Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
 
@@ -1143,7 +1126,7 @@ describe("SynthesisApp", () => {
       const book = createReaderDocument({ id: "scoped-book", text: "A book to listen to. ".repeat(40) });
       mock.readerLibrary.documents = [book];
       mock.readerLibrary.activeDocument = book;
-      const view = render(<WebApp />);
+      const view = render(<SynthesisApp />);
 
       fireEvent.click(await screen.findByRole("button", { name: "reader-rate" }));
       expect(mock.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
@@ -1159,7 +1142,7 @@ describe("SynthesisApp", () => {
 
       // Back in Studio, its own voice and speed return.
       mock.routing = { ...mock.routing, activePage: "studio", isReaderPage: false, isStudioPage: true };
-      view.rerender(<WebApp />);
+      view.rerender(<SynthesisApp />);
       await waitFor(() => expect(mock.player.setPlaybackRate).toHaveBeenCalledWith(1));
       await waitFor(() => expect(mock.persistEngineSettings).toHaveBeenCalledWith(
         expect.objectContaining({ kokoro: expect.objectContaining({ voice: mock.initialEngineSettings.kokoro.voice }) }),
@@ -1172,7 +1155,7 @@ describe("SynthesisApp", () => {
       const document = createReaderDocument({ id: "profile-book", text: "A book to listen to. ".repeat(40) });
       mock.readerLibrary.documents = [document];
       mock.readerLibrary.activeDocument = document;
-      render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+      render(<SynthesisApp />);
 
       fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-audio8" }));
 
@@ -1191,7 +1174,7 @@ describe("SynthesisApp", () => {
       };
       mock.readerLibrary.documents = [document];
       mock.readerLibrary.activeDocument = document;
-      render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+      render(<SynthesisApp />);
 
       expect(await screen.findByRole("button", { name: "reader-desktop-audio8-selected" })).toBeInTheDocument();
       expect(mock.player.setPlaybackRate).toHaveBeenCalledWith(1.5);
@@ -1204,26 +1187,26 @@ describe("SynthesisApp", () => {
 
   it("keeps the browser model loaded across page switches and stops only the engine left behind", async () => {
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-audio8" }));
     // Studio runs Audio8, but the Reader still selects the browser model.
-    expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ active: false, retain: true }));
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ active: false, retainedModels: ["kokoro"] }));
     mock.audio8Runtime.cancelActiveGeneration.mockClear();
 
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
-    expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ active: true, retain: true }));
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ active: true, retainedModels: ["kokoro"] }));
     expect(mock.audio8Runtime.cancelActiveGeneration).toHaveBeenCalled();
 
     mock.routing = { ...mock.routing, activePage: "studio", isReaderPage: false, isStudioPage: true };
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     mock.audio8Runtime.cancelActiveGeneration.mockClear();
     mock.routing = { ...mock.routing, activePage: "neutts", isReaderPage: false, isStudioPage: false };
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
 
     // Leaving Studio stops Studio's engine; nothing ever restarted the browser model.
     expect(mock.audio8Runtime.cancelActiveGeneration).toHaveBeenCalledTimes(1);
@@ -1233,10 +1216,10 @@ describe("SynthesisApp", () => {
   it("restores and persists the selected Audio8 voice", async () => {
     mock.initialEngineSettings = { ...mock.initialEngineSettings, audio8: { voice: "iris", seed: null, temperature: null } };
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-audio8" }));
 
     expect(screen.getByRole("button", { name: /IrisEnglish/i })).toHaveAttribute("aria-pressed", "true");
@@ -1250,19 +1233,11 @@ describe("SynthesisApp", () => {
       ...mock.initialAppState,
       desktopModels: { studio: "audio8", reader: "supertonic3" },
     };
-    const worker = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-    } as unknown as Worker;
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    const view = render(
-      <SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" createSupertonic3Worker={() => worker} />,
-    );
+    const view = render(<SynthesisApp />);
 
     expect(screen.getByRole("button", { name: "studio-desktop-audio8-selected" })).toBeInTheDocument();
     expect(screen.getByTestId("creator-engine")).toHaveTextContent("Audio8 TTS");
@@ -1271,9 +1246,7 @@ describe("SynthesisApp", () => {
     ));
 
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    view.rerender(
-      <SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" createSupertonic3Worker={() => worker} />,
-    );
+    view.rerender(<SynthesisApp />);
     expect(await screen.findByRole("button", { name: "reader-desktop-supertonic3-selected" })).toBeInTheDocument();
 
     mock.persistAppState.mockClear();
@@ -1286,20 +1259,20 @@ describe("SynthesisApp", () => {
   it("runs the browser model while a surface's saved desktop model is unavailable, keeping the choice", async () => {
     mock.initialAppState = {
       ...mock.initialAppState,
-      desktopModels: { studio: "supertonic3", reader: "qwen3" },
+      desktopModels: { studio: "audio8", reader: "qwen3" },
     };
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
 
-    expect(screen.queryByRole("button", { name: /studio-desktop-/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "studio-desktop-audio8" })).not.toBeInTheDocument();
     expect(screen.getByTestId("creator-engine")).toHaveTextContent("Kokoro");
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     expect(await screen.findByTestId("reader-text-value")).toBeInTheDocument();
     expect(screen.queryByTestId("reader-desktop-voice")).not.toBeInTheDocument();
     expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ active: true }));
     // A launch where the engine is available again reopens on it.
     await waitFor(() => expect(mock.persistAppState).toHaveBeenCalledWith(
-      expect.objectContaining({ desktopModels: { studio: "supertonic3", reader: "qwen3" } }),
+      expect.objectContaining({ desktopModels: { studio: "audio8", reader: "qwen3" } }),
     ));
   });
 
@@ -1309,13 +1282,7 @@ describe("SynthesisApp", () => {
       ...mock.initialEngineSettings,
       supertonic3: { voice: "F2", language: "ja", seed: null },
     };
-    const worker = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-    } as unknown as Worker;
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" createSupertonic3Worker={() => worker} />);
+    render(<SynthesisApp />);
 
     expect(screen.getByLabelText("Supertonic 3 voice")).toHaveValue("F2");
     expect(screen.getByLabelText("Supertonic 3 language")).toHaveValue("ja");
@@ -1329,13 +1296,7 @@ describe("SynthesisApp", () => {
 
   it("saves a Supertonic 3 seed with its other settings", async () => {
     mock.initialAppState = { ...mock.initialAppState, desktopModels: { studio: "supertonic3", reader: null } };
-    const worker = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-    } as unknown as Worker;
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" createSupertonic3Worker={() => worker} />);
+    render(<SynthesisApp />);
 
     fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "314" } });
 
@@ -1347,10 +1308,10 @@ describe("SynthesisApp", () => {
   it("saves Audio8's temperature and seed with its voice", async () => {
     mock.initialAppState = { ...mock.initialAppState, desktopModels: { studio: "audio8", reader: null } };
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     fireEvent.change(screen.getByLabelText(/Variation/), { target: { value: "0.4" } });
     fireEvent.change(screen.getByLabelText("Seed"), { target: { value: "8" } });
@@ -1366,10 +1327,10 @@ describe("SynthesisApp", () => {
       cacheInfo: { path: "/Users/x/Library/local-model-cache/audio8", exists: true, sizeBytes: 599_933_441 },
     };
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-audio8" }));
 
     const cachePanel = screen.getByRole("region", { name: "Audio8 model cache" });
@@ -1402,10 +1363,10 @@ describe("SynthesisApp", () => {
       error: "browser generation failed",
     };
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
 
     // Before Audio8 is selected Studio must read the browser runtime.
     fireEvent.click(screen.getByRole("button", { name: "generate" }));
@@ -1449,7 +1410,7 @@ describe("SynthesisApp", () => {
     // The Reader is a separate selection: it must still be on the browser
     // runtime even though Studio moved to Audio8.
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     expect(await screen.findByTestId("reader-model-error")).toHaveTextContent("none");
     expect(screen.getByTestId("reader-loading-progress")).toHaveTextContent("100");
     expect(screen.getByTestId("reader-generation-progress")).toHaveTextContent("7");
@@ -1500,11 +1461,11 @@ describe("SynthesisApp", () => {
       error: null,
     };
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-audio8" }));
 
     expect(screen.getByTestId("reader-model-error")).toHaveTextContent("audio8 reader load failed");
@@ -1513,10 +1474,10 @@ describe("SynthesisApp", () => {
 
   it("lists Audio8 among the desktop runtimes whether or not it is selected", async () => {
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     expect(screen.getByText("Audio8 · Native CPU")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-audio8" }));
@@ -1524,26 +1485,25 @@ describe("SynthesisApp", () => {
     await waitFor(() => expect(mock.localTts.getQwen3Setup).toHaveBeenCalled());
   });
 
-  it("shows the Voice Library only on the desktop build's voices page", async () => {
+  it("unmounts the Voice Library on return to Studio", async () => {
     mock.routing = { ...mock.routing, activePage: "voices", isReaderPage: false, isStudioPage: false };
-    const desktop = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const desktop = render(<SynthesisApp />);
     expect(await screen.findByTestId("voices-route")).toBeInTheDocument();
-    desktop.unmount();
-
-    render(<SynthesisApp enableDesktopRuntimes={false} />);
+    mock.routing = { ...mock.routing, activePage: "studio", isStudioPage: true };
+    desktop.rerender(<SynthesisApp />);
     expect(screen.queryByTestId("voices-route")).not.toBeInTheDocument();
   });
 
   it("shows Chatterbox's own settings in Studio and saves a change to them", async () => {
-    mock.browserSupport = { ...mock.browserSupport, supportedModels: ["kokoro", "chatterbox"] };
+    mock.supportedModels = ["kokoro", "chatterbox"];
     mock.initialAppState = { ...mock.initialAppState, model: "chatterbox" };
     mock.getWebGPUStatus.mockResolvedValue({ available: true, reason: null, message: null });
     mock.modelLoader = {
       ...mock.modelLoader,
-      states: { kokoro: mock.readyState, supertonic: mock.readyState, chatterbox: mock.readyState },
-      voices: { kokoro: [], supertonic: [], chatterbox: ["chatterbox-default"] },
+      states: { kokoro: mock.readyState, kitten: mock.readyState, supertonic3: mock.readyState, chatterbox: mock.readyState },
+      voices: { kokoro: [], kitten: [], chatterbox: ["chatterbox-default"] },
     };
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     const temperature = await screen.findByLabelText(/Variation/);
     expect(temperature).toHaveValue("0.8");
@@ -1570,14 +1530,14 @@ describe("SynthesisApp", () => {
   });
 
   it("runs the default model when the saved Chatterbox cannot run without WebGPU, and keeps the saved choice", async () => {
-    mock.browserSupport = { ...mock.browserSupport, supportedModels: ["kokoro", "chatterbox"] };
+    mock.supportedModels = ["kokoro", "chatterbox"];
     mock.initialAppState = { ...mock.initialAppState, model: "chatterbox" };
     mock.getWebGPUStatus.mockResolvedValue({ available: false, reason: null, message: "No GPU available" });
     mock.modelLoader = {
       ...mock.modelLoader,
-      states: { kokoro: mock.readyState, supertonic: mock.readyState, chatterbox: mock.readyState },
+      states: { kokoro: mock.readyState, kitten: mock.readyState, supertonic3: mock.readyState, chatterbox: mock.readyState },
     };
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     await waitFor(() => expect(screen.getByText("No GPU available")).toBeInTheDocument());
     await waitFor(() => expect(mock.persistAppState).toHaveBeenCalled());
@@ -1590,30 +1550,20 @@ describe("SynthesisApp", () => {
   });
 
   it("names every browser model the build ships in the footer", () => {
-    mock.browserSupport = {
-      ...mock.browserSupport,
-      supportedModels: ["kokoro", "kitten", "paradee", "piper"],
-    };
-    render(<WebApp />);
+    mock.supportedModels = ["kokoro", "kitten", "paradee", "piper"];
+    render(<SynthesisApp />);
 
     const footer = screen.getByRole("contentinfo");
-    for (const label of ["Kokoro", "Supertonic", "Kitten TTS 2", "Paradee", "Piper"]) {
+    for (const label of ["Kokoro", "Supertonic 3", "Kitten TTS 2", "Paradee", "Piper"]) {
       expect(within(footer).getByText(label)).toBeInTheDocument();
     }
   });
 
-  it("hides the desktop runtimes when the web build runs inside Electron", async () => {
-    Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
-      configurable: true,
-    });
-    render(<WebApp />);
-
-    // `enableDesktopRuntimes` is the entry point's opt-in; a live preload
-    // bridge alone must not surface desktop-only models on either surface.
+  it("keeps renderer models available without exposing native Audio8 when the bridge is missing", () => {
+    render(<SynthesisApp />);
+    expect(screen.getByRole("button", { name: "studio-desktop-supertonic3" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "studio-desktop-audio8" })).not.toBeInTheDocument();
     expect(screen.queryByText("Audio8 · Native CPU")).not.toBeInTheDocument();
-    await waitFor(() => expect(mock.localTts.getQwen3Setup).toHaveBeenCalled());
   });
 
   it("splices an edit into its frozen section even when chapter and section ids churn", async () => {
@@ -1666,7 +1616,7 @@ describe("SynthesisApp", () => {
     mock.readerLibrary.documents = [document];
     mock.readerLibrary.activeDocument = document;
 
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     fireEvent.click(await screen.findByRole("button", { name: "reader-edit-start" }));
 
     const churnedDocument: ReaderDocumentRecord = {
@@ -1682,7 +1632,7 @@ describe("SynthesisApp", () => {
     };
     mock.readerLibrary.documents = [churnedDocument];
     mock.readerLibrary.activeDocument = churnedDocument;
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     expect(screen.getByTestId("reader-section-id")).toHaveTextContent("replacement-chapter:section-1");
 
     fireEvent.click(screen.getByRole("button", { name: "reader-edit-finish" }));
@@ -1707,52 +1657,32 @@ describe("SynthesisApp", () => {
       .toBeLessThan(mock.readerLibrary.finalizeActiveTextEdit.mock.invocationCallOrder[0]);
   });
 
-  it("exposes Supertonic 3 only when the Electron entry supplies its worker and loads it lazily", async () => {
-    mock.browserSupport = {
-      ...mock.browserSupport,
-      supportedModels: ["kokoro"],
-    };
+  it("starts the Supertonic 3 worker only on selection", async () => {
+    mock.supportedModels = ["kokoro"];
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         localTts: mock.localTts,
       },
       configurable: true,
     });
-    const worker = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-    } as unknown as Worker;
-    const createSupertonic3Worker = vi.fn(() => worker);
 
-    const { unmount } = render(
-      <SynthesisApp
-        enableDesktopRuntimes
-        routeBasePath="/desktop"
-        createSupertonic3Worker={createSupertonic3Worker}
-      />,
-    );
+    const { unmount } = render(<SynthesisApp />);
 
     expect(screen.getByRole("button", { name: "studio-desktop-supertonic3" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "switch-supertonic" })).not.toBeInTheDocument();
-    expect(createSupertonic3Worker).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "switch-kitten" })).not.toBeInTheDocument();
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[0]).toBe("kokoro");
 
     fireEvent.click(screen.getByRole("button", { name: "studio-desktop-supertonic3" }));
     expect(screen.getByTestId("controls-quality-range")).toHaveTextContent("1-20");
 
-    await waitFor(() => expect(createSupertonic3Worker).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(vi.mocked(useModelLoader).mock.calls.at(-1)?.[1])
-      .toEqual(expect.objectContaining({ active: false })));
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false });
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)).toMatchObject(["supertonic3", { active: true }]);
     unmount();
-    expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
-  it("selects Supertonic 3 from Reader when the desktop entry supplies its worker", async () => {
+  it("selects Supertonic 3 from Reader", async () => {
     mock.routing = {
       activePage: "reader",
       availableTabs: [
@@ -1763,45 +1693,30 @@ describe("SynthesisApp", () => {
       isStudioPage: false,
       navigateToPage: vi.fn(),
     };
-    mock.browserSupport = {
-      ...mock.browserSupport,
-      supportedModels: ["kokoro"],
-    };
-    const worker = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-    } as unknown as Worker;
+    mock.supportedModels = ["kokoro"];
 
-    render(
-      <SynthesisApp
-        enableDesktopRuntimes
-        routeBasePath="/desktop"
-        createSupertonic3Worker={() => worker}
-      />,
-    );
+    render(<SynthesisApp />);
 
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-supertonic3" }));
 
     expect(screen.getByRole("button", { name: "reader-desktop-supertonic3-selected" })).toBeInTheDocument();
-    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledWith({ type: "LOAD", forceReload: false }));
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)).toMatchObject(["supertonic3", { active: true }]);
   });
 
   it("attaches its keyboard shortcut listener once however often it re-renders", () => {
     const addListener = vi.spyOn(document, "addEventListener");
     const keydownSubscriptions = () => addListener.mock.calls.filter(([type]) => type === "keydown").length;
-    const { rerender } = render(<WebApp />);
+    const { rerender } = render(<SynthesisApp />);
     const subscribed = keydownSubscriptions();
     expect(subscribed).toBeGreaterThan(0);
 
     // A new player state or a different runtime state each used to replace
     // the document listener.
     mock.player = { ...mock.player, totalDuration: 9, isPlaying: true };
-    rerender(<WebApp />);
+    rerender(<SynthesisApp />);
     mock.generation.isGenerationBusy = true;
     mock.player = { ...mock.player, totalDuration: 12 };
-    rerender(<WebApp />);
+    rerender(<SynthesisApp />);
 
     expect(keydownSubscriptions()).toBe(subscribed);
     // The one listener still acts on the latest state.
@@ -1813,7 +1728,7 @@ describe("SynthesisApp", () => {
   });
 
   it("supports macOS and Windows keyboard shortcuts without hijacking text entry", async () => {
-    const { rerender } = render(<WebApp />);
+    const { rerender } = render(<SynthesisApp />);
 
     fireEvent.keyDown(document, { key: ",", metaKey: true });
     expect(await screen.findByRole("dialog", { name: "Appearance" })).toBeInTheDocument();
@@ -1839,7 +1754,7 @@ describe("SynthesisApp", () => {
 
     // Streamed audio stays pausable while the rest is still generating.
     mock.generation.isGenerationBusy = true;
-    rerender(<WebApp />);
+    rerender(<SynthesisApp />);
     fireEvent.keyDown(document, { key: " ", code: "Space" });
     expect(mock.player.togglePlay).toHaveBeenCalledTimes(2);
 
@@ -1854,7 +1769,7 @@ describe("SynthesisApp", () => {
   });
 
   it("applies interface and Reader font preferences app-wide", async () => {
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     fireEvent.click(screen.getByRole("button", { name: "Open app settings" }));
     fireEvent.click(await screen.findByRole("button", { name: "App font Outfit" }));
@@ -1874,7 +1789,7 @@ describe("SynthesisApp", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     mock.readerError = new Error("The Reader chunk could not be loaded.");
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     expect(await screen.findByText("The Reader could not be shown")).toBeInTheDocument();
     expect(screen.getByText("The Reader chunk could not be loaded.")).toBeInTheDocument();
@@ -1900,7 +1815,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     fireEvent.click(await screen.findByRole("button", { name: "reader-text" }));
     fireEvent.click(screen.getByRole("button", { name: "reader-model" }));
@@ -1914,7 +1829,7 @@ describe("SynthesisApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "reader-jump" }));
     fireEvent.click(screen.getByRole("button", { name: "reader-empty-jump" }));
 
-    expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("supertonic");
+    expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("kitten");
     expect(mock.cache.retryActiveModelLoad).toHaveBeenCalled();
     expect(mock.generation.handleStop).toHaveBeenCalled();
     expect(mock.player.download).toHaveBeenCalledWith(mock.creator.exportOptions, exportRequest);
@@ -1955,7 +1870,7 @@ describe("SynthesisApp", () => {
     mock.readerLibrary.documents = [activeDocument];
     mock.readerLibrary.activeDocument = activeDocument;
 
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
     const sectionText = getReaderSectionText(document.text, section);
     expect((await screen.findByTestId("reader-text-value")).textContent).toBe(sectionText);
@@ -2011,11 +1926,11 @@ describe("SynthesisApp", () => {
       textEnd: 200,
     }];
 
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, section.id));
     mock.readerLibrary.updateProgress.mockClear();
     mock.playerClock.set(2);
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
 
     await waitFor(() => expect(mock.readerLibrary.updateProgress).toHaveBeenCalledWith({
       positionSec: 2,
@@ -2067,12 +1982,12 @@ describe("SynthesisApp", () => {
       total: 1,
     }]);
 
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, sections[0].id));
     mock.readerLibrary.updateProgress.mockClear();
     mock.readerLibrary.saveAudio.mockClear();
     mock.playerClock.set(4);
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
 
     await waitFor(() => expect(mock.readerLibrary.updateProgress).toHaveBeenCalledWith(
       expect.objectContaining({ textOffset: sections[1].start, positionSec: 0 }),
@@ -2123,7 +2038,7 @@ describe("SynthesisApp", () => {
       }];
       mock.player.getAudioCacheSnapshot.mockReturnValue([]);
 
-      const view = render(<WebApp />);
+      const view = render(<SynthesisApp />);
       await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, sections[0].id));
       // The sleep timer reports that the next section must not start by itself.
       if (hold) fireEvent.click(screen.getByRole("button", { name: "reader-hold-continuation" }));
@@ -2150,7 +2065,7 @@ describe("SynthesisApp", () => {
       };
       mock.readerLibrary.activeDocument = turned;
       mock.readerLibrary.documents = [turned];
-      view.rerender(<WebApp />);
+      view.rerender(<SynthesisApp />);
       await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, sections[1].id));
       // The restore effect starts playback and generation on a zero timer.
       await new Promise((resolve) => window.setTimeout(resolve, 20));
@@ -2186,7 +2101,7 @@ describe("SynthesisApp", () => {
       index: 1, total: 10, textStart: 0, textEnd: 100,
     }];
     mock.playerClock.set(3);
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     mock.readerLibrary.updateProgress.mockClear();
     // Move past the progress-write throttle, as if the user played the final
@@ -2213,7 +2128,7 @@ describe("SynthesisApp", () => {
       id: "seg-1", text: document.text, startSec: 0, endSec: 4,
       index: 1, total: 1, textStart: 0, textEnd: document.text.length,
     }];
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     act(() => mock.playerClock.set(4));
     await waitFor(() => expect(mock.readerLibrary.updateProgress).toHaveBeenCalledWith(expect.objectContaining({
@@ -2231,14 +2146,14 @@ describe("SynthesisApp", () => {
       audio: new Float32Array([0.1, -0.1]).buffer,
       samplingRate: 24_000, text: document.text, index: 1, total: 1,
     }]);
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("link", { name: "Studio" }));
     expect(mock.readerLibrary.saveAudio).toHaveBeenLastCalledWith(expect.objectContaining({ synthesisComplete: false }));
     mock.readerLibrary.saveAudio.mockClear();
     vi.useFakeTimers();
     mock.player.isSynthesisComplete = true;
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     act(() => vi.advanceTimersByTime(800));
     expect(mock.readerLibrary.saveAudio).toHaveBeenLastCalledWith(expect.objectContaining({ synthesisComplete: true }));
   });
@@ -2294,7 +2209,7 @@ describe("SynthesisApp", () => {
       updatedAt: Date.now(),
     });
 
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.player.restoreAudioCache).toHaveBeenCalledTimes(1));
     expect(mock.player.restoreAudioCache).toHaveBeenCalledWith(
       expect.any(Array),
@@ -2309,15 +2224,15 @@ describe("SynthesisApp", () => {
       ...document,
       progress: { ...document.progress, positionSec: 2, percent: 50, updatedAt: Date.now() },
     };
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await Promise.resolve();
 
     expect(mock.player.restoreAudioCache).toHaveBeenCalledTimes(1);
   });
 
-  it("saves Supertonic 2 Reader audio under its own language before switching languages", async () => {
+  it("saves Supertonic 3 Reader audio under its own language before switching languages", async () => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
-    mock.initialAppState = { ...mock.initialAppState, model: "supertonic" };
+    mock.initialAppState = { ...mock.initialAppState, desktopModels: { studio: null, reader: "supertonic3" } };
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
     const document = createReaderDocument({
       id: "supertonic-language",
@@ -2331,16 +2246,16 @@ describe("SynthesisApp", () => {
     // A reset empties the player, as the real one does.
     let playerAudio: CachedReaderAudio["chunks"] = [];
     mock.player.getAudioCacheSnapshot.mockImplementation(() => playerAudio);
-    mock.generation.resetGeneratedAudio.mockImplementation(() => { playerAudio = []; });
+    mock.player.reset.mockImplementation(() => { playerAudio = []; });
 
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, sections[0].id));
     // English audio generated for the first section.
     playerAudio = [{
       audio: new Float32Array([0.1, -0.1]).buffer,
       samplingRate: 24_000, text: sectionText, index: 1, total: 1,
     }];
-    fireEvent.change(await screen.findByLabelText("Supertonic 2 language"), { target: { value: "ko" } });
+    fireEvent.change(await screen.findByLabelText("Supertonic 3 language"), { target: { value: "ko" } });
     fireEvent.click(screen.getByRole("button", { name: "reader-next-section" }));
 
     const savedSignatures = mock.readerLibrary.saveAudio.mock.calls
@@ -2350,35 +2265,25 @@ describe("SynthesisApp", () => {
       expect(signature).toBe(supertonicReaderSignature(sectionText, "en"));
     }
     expect(savedSignatures).not.toContain(supertonicReaderSignature(sectionText, "ko"));
-    expect(mock.generation.cancelActiveGeneration).toHaveBeenCalled();
   });
 
-  it("clears Studio audio made in another Supertonic 2 language", () => {
-    mock.initialAppState = { ...mock.initialAppState, model: "supertonic" };
-    render(<WebApp />);
-    mock.generation.resetGeneratedAudio.mockClear();
+  it("clears Studio audio made in another Supertonic 3 language", () => {
+    mock.initialAppState = { ...mock.initialAppState, desktopModels: { studio: "supertonic3", reader: null } };
+    render(<SynthesisApp />);
+    mock.player.reset.mockClear();
 
-    fireEvent.change(screen.getByLabelText("Supertonic 2 language"), { target: { value: "en" } });
-    expect(mock.generation.resetGeneratedAudio).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Supertonic 2 language"), { target: { value: "fr" } });
-    expect(mock.generation.cancelActiveGeneration).toHaveBeenCalled();
-    expect(mock.generation.resetGeneratedAudio).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Supertonic 2 language")).toHaveValue("fr");
+    fireEvent.change(screen.getByLabelText("Supertonic 3 language"), { target: { value: "en" } });
+    expect(mock.player.reset).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Supertonic 3 language"), { target: { value: "fr" } });
+    expect(mock.player.reset).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Supertonic 3 language")).toHaveValue("fr");
   });
 
-  it("restores and persists the Supertonic 2 language", async () => {
-    mock.initialAppState = { ...mock.initialAppState, model: "supertonic" };
-    mock.initialEngineSettings = {
-      ...mock.initialEngineSettings,
-      supertonic: { voice: "Male 2", language: "pt" },
-    };
-    render(<WebApp />);
-
-    expect(screen.getByLabelText("Supertonic 2 language")).toHaveValue("pt");
-    fireEvent.change(screen.getByLabelText("Supertonic 2 language"), { target: { value: "ko" } });
-    await waitFor(() => expect(mock.persistEngineSettings).toHaveBeenCalledWith(
-      expect.objectContaining({ supertonic: { voice: "Male 2", language: "ko" } }),
-    ));
+  it("offers Supertonic 3 without starting a retired worker", () => {
+    render(<SynthesisApp />);
+    expect(screen.queryByLabelText("Supertonic 2 language")).not.toBeInTheDocument();
+    expect(screen.getByText("Supertonic 3")).toBeInTheDocument();
+    expect(mock.modelLoader.loadModel).not.toHaveBeenCalledWith("supertonic");
   });
 
   it("restores a revisited section from its clamped cached time instead of another section's progress", async () => {
@@ -2425,7 +2330,7 @@ describe("SynthesisApp", () => {
         updatedAt: Date.now(),
       });
 
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(document.id, sections[0].id));
     fireEvent.click(await screen.findByRole("button", { name: "reader-next-section" }));
 
@@ -2444,7 +2349,7 @@ describe("SynthesisApp", () => {
     mock.readerLibrary.activeDocument = revisitedDocument;
     mock.audio8Runtime.cancelActiveGeneration.mockClear();
     mock.audio8Runtime.resetGeneratedAudio.mockClear();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
 
     await waitFor(() => expect(mock.player.restoreAudioCache).toHaveBeenCalledWith(
       expect.any(Array),
@@ -2473,7 +2378,7 @@ describe("SynthesisApp", () => {
     });
     mock.readerLibrary.documents = [document];
     mock.readerLibrary.activeDocument = document;
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledTimes(1));
 
     const edited = createReaderDocument({
@@ -2484,7 +2389,7 @@ describe("SynthesisApp", () => {
     });
     mock.readerLibrary.documents = [edited];
     mock.readerLibrary.activeDocument = edited;
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await Promise.resolve();
 
     expect(buildReaderSections(edited.text, edited.chapters)[0].id)
@@ -2527,7 +2432,7 @@ describe("SynthesisApp", () => {
       resolveLoad = resolve;
     }));
 
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalledWith(
       document.id,
       document.progress.sectionId,
@@ -2543,7 +2448,7 @@ describe("SynthesisApp", () => {
   it("hides optional navigation pages without removing inline Qwen from Studio", async () => {
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         localTts: mock.localTts,
@@ -2563,7 +2468,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     expect(screen.queryByRole("link", { name: "NeuTTS Nano" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Qwen3-TTS" })).not.toBeInTheDocument();
@@ -2587,14 +2492,14 @@ describe("SynthesisApp", () => {
   it.each(["seed", "model path"] as const)("changes Reader cache identity when the Qwen %s changes", async (setting) => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
     const document = createReaderDocument({ id: "qwen-cache-settings", text: "Reader speech depends on the exact Qwen settings." });
     mock.readerLibrary.documents = [document];
     mock.readerLibrary.activeDocument = document;
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-qwen3" }));
     await waitFor(() => expect(screen.getByTestId("reader-can-generate")).toHaveTextContent("true"));
     const chunks = [{
@@ -2625,7 +2530,7 @@ describe("SynthesisApp", () => {
   it("keeps Qwen3 Reader audio when a Creator control it ignores changes, unlike Kokoro", async () => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
@@ -2639,7 +2544,7 @@ describe("SynthesisApp", () => {
       audio: new Float32Array([0.1, -0.1]).buffer,
       samplingRate: 24_000, text: document.text, index: 1, total: 1,
     }]);
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
     const flushedSignature = () => {
       fireEvent.click(screen.getByRole("link", { name: "Studio" }));
       return (mock.readerLibrary.saveAudio.mock.calls.at(-1) as unknown as [CachedReaderAudio])[0].signature;
@@ -2647,7 +2552,7 @@ describe("SynthesisApp", () => {
     const nudgeCreatorSpeed = () => {
       const { generationSettings } = mock.creator;
       mock.creator = { ...mock.creator, generationSettings: { ...generationSettings, speed: generationSettings.speed + 0.05 } };
-      view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+      view.rerender(<SynthesisApp />);
     };
 
     // Kokoro reads the Creator speed, so changing it invalidates the section.
@@ -2670,7 +2575,7 @@ describe("SynthesisApp", () => {
   it("waits until Qwen3 knows its model directory before restoring or discarding a Reader section", async () => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.routing = { ...mock.routing, activePage: "reader", isReaderPage: true, isStudioPage: false };
@@ -2730,7 +2635,7 @@ describe("SynthesisApp", () => {
         : null
     ));
 
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-qwen3" }));
     fireEvent.click(screen.getByRole("button", { name: "reader-next-section" }));
     const revisited: ReaderDocumentRecord = {
@@ -2744,7 +2649,7 @@ describe("SynthesisApp", () => {
     };
     mock.readerLibrary.documents = [revisited];
     mock.readerLibrary.activeDocument = revisited;
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     await act(async () => { await Promise.resolve(); });
 
     // Without a model directory there is no signature to judge the entry by:
@@ -2783,7 +2688,7 @@ describe("SynthesisApp", () => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         localTts: mock.localTts,
@@ -2802,7 +2707,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     expect(screen.queryByRole("link", { name: "Qwen3-TTS" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "reader-desktop-qwen3" }));
@@ -2857,7 +2762,7 @@ describe("SynthesisApp", () => {
     })));
   });
 
-  it("exposes local EPUB/file and URL import on web builds", async () => {
+  it("hides both imports when the documents bridge is unavailable", async () => {
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
     mock.routing = {
       activePage: "reader",
@@ -2870,10 +2775,11 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<WebApp />);
+    render(<SynthesisApp />);
 
-    expect(await screen.findByRole("button", { name: "reader-file-import" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "reader-url-import" })).toBeInTheDocument();
+    expect(await screen.findByTestId("reader-text-value")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "reader-import" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "reader-url-import" })).not.toBeInTheDocument();
   });
 
   it("returns a Reader URL failure without duplicating it in the global banner", async () => {
@@ -2888,20 +2794,17 @@ describe("SynthesisApp", () => {
       isStudioPage: false,
       navigateToPage: vi.fn(),
     };
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+    const importUrl = vi.fn().mockRejectedValue(new Error("Article unavailable"));
+    Object.defineProperty(window, "electron", {
+      value: { isElectron: true, audio8: {}, documents: { importUrl } },
+      configurable: true,
+    });
 
-    try {
-      render(<WebApp />);
-      fireEvent.click(await screen.findByRole("button", { name: "reader-url-import" }));
-      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
-
-      expect(screen.queryByText(
-        "This site blocks direct browser imports. Use the desktop app for cross-origin article URLs.",
-      )).not.toBeInTheDocument();
-      expect(mock.readerLibrary.createDocument).not.toHaveBeenCalled();
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    render(<SynthesisApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "reader-url-import" }));
+    await waitFor(() => expect(importUrl).toHaveBeenCalledWith("https://example.com"));
+    expect(screen.queryByText("Article unavailable")).not.toBeInTheDocument();
+    expect(mock.readerLibrary.createDocument).not.toHaveBeenCalled();
   });
 
   it("imports a desktop document into the structured Reader library", async () => {
@@ -2914,7 +2817,7 @@ describe("SynthesisApp", () => {
     });
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         documents: { importDocument },
@@ -2933,7 +2836,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     fireEvent.click(await screen.findByRole("button", { name: "reader-import" }));
     expect(importDocument).toHaveBeenCalled();
@@ -2971,7 +2874,7 @@ describe("SynthesisApp", () => {
     });
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         documents: { importDocument },
@@ -2980,7 +2883,7 @@ describe("SynthesisApp", () => {
       configurable: true,
     });
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
     fireEvent.click(screen.getByRole("button", { name: "studio-import" }));
 
     await waitFor(() => {
@@ -2996,7 +2899,7 @@ describe("SynthesisApp", () => {
     ));
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         documents: { importDocument },
@@ -3015,7 +2918,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    render(<SynthesisApp />);
 
     fireEvent.click(await screen.findByRole("button", { name: "reader-import" }));
     await waitFor(() => {
@@ -3026,12 +2929,12 @@ describe("SynthesisApp", () => {
   it("runs Qwen3 from the studio model option only in Electron without leaving Studio", async () => {
     showOptionalDesktopModels();
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
-    const { rerender } = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const { rerender } = render(<SynthesisApp />);
     expect(screen.queryByRole("button", { name: "studio-desktop-qwen3" })).not.toBeInTheDocument();
 
     Object.defineProperty(window, "electron", {
       value: {
-        isElectron: true,
+        isElectron: true, audio8: {},
         platform: "darwin",
         arch: "arm64",
         localTts: mock.localTts,
@@ -3050,7 +2953,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    rerender(<SynthesisApp />);
 
     expect(screen.getByTestId("creator-engine")).toHaveTextContent("Kokoro");
     expect(screen.getByTestId("creator-speed-disabled")).toHaveTextContent("false");
@@ -3087,7 +2990,7 @@ describe("SynthesisApp", () => {
   it("renders local runtime routes", async () => {
     showOptionalDesktopModels();
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
@@ -3099,14 +3002,14 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    const { rerender } = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const { rerender } = render(<SynthesisApp />);
     expect(await screen.findByText("NeuTTS Nano / Air (Neuphonic)")).toBeInTheDocument();
 
     mock.routing = {
       ...mock.routing,
       activePage: "qwen3",
     };
-    rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    rerender(<SynthesisApp />);
 
     expect(await screen.findByText("Qwen3-TTS 12Hz Native")).toBeInTheDocument();
   });
@@ -3114,7 +3017,7 @@ describe("SynthesisApp", () => {
   it("unmounts inactive local runtimes so their model and audio state is released", async () => {
     showOptionalDesktopModels();
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.getWebGPUStatus.mockReturnValue(new Promise(() => {}));
@@ -3130,7 +3033,7 @@ describe("SynthesisApp", () => {
       navigateToPage: vi.fn(),
     };
 
-    const { rerender } = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const { rerender } = render(<SynthesisApp />);
     const neuttsState = await screen.findByTestId("local-draft-neutts") as HTMLInputElement;
     fireEvent.change(neuttsState, { target: { value: "voice reference kept" } });
     expect(screen.queryByTestId("local-draft-qwen3")).not.toBeInTheDocument();
@@ -3140,7 +3043,7 @@ describe("SynthesisApp", () => {
       ...mock.routing,
       activePage: "qwen3",
     };
-    rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    rerender(<SynthesisApp />);
 
     expect(screen.queryByTestId("local-runtime-panel-neutts")).not.toBeInTheDocument();
     const qwen3State = await screen.findByTestId("local-draft-qwen3") as HTMLInputElement;
@@ -3152,7 +3055,7 @@ describe("SynthesisApp", () => {
       activePage: "studio",
       isStudioPage: true,
     };
-    rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    rerender(<SynthesisApp />);
 
     expect(screen.queryByTestId("local-runtime-panel-neutts")).not.toBeInTheDocument();
     expect(screen.queryByTestId("local-runtime-panel-qwen3")).not.toBeInTheDocument();
@@ -3162,27 +3065,11 @@ describe("SynthesisApp", () => {
       activePage: "neutts",
       isStudioPage: false,
     };
-    rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    rerender(<SynthesisApp />);
 
     expect(screen.getByTestId("local-runtime-panel-neutts")).not.toHaveAttribute("hidden");
     expect(screen.queryByTestId("local-runtime-panel-qwen3")).not.toBeInTheDocument();
     expect(screen.getByTestId("local-draft-neutts")).toHaveValue("neutts draft");
-  });
-
-  it("renders browser support fallback when local inference is unsupported", () => {
-    mock.browserSupport = {
-      isSupported: false,
-      message: "This browser only supports a guarded model set.",
-      supportedModels: ["supertonic"],
-      unsupportedModelMessages: {
-        kokoro: "Kokoro is unavailable here.",
-      },
-    };
-
-    render(<WebApp />);
-
-    expect(screen.getAllByText("iOS rollout")).toHaveLength(2);
-    expect(screen.getAllByText("This browser only supports a guarded model set.")).toHaveLength(3);
   });
 });
 
@@ -3226,6 +3113,7 @@ describe("SynthesisApp pages sharing the player", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     routingMode.real = false;
     window.history.replaceState(null, "", "/");
@@ -3240,19 +3128,19 @@ describe("SynthesisApp pages sharing the player", () => {
     };
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
 
     // First visit: the book's voice is applied.
     await waitFor(() => expect(screen.getByTestId("reader-voice-value")).toHaveTextContent("af_bella"));
 
     // Studio: its own voice is put back.
     studioRoute();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await waitFor(() => expect(screen.getByTestId("studio-voice-value")).toHaveTextContent("af_heart"));
 
     // Back to the Reader: the same book must speak with its own voice again.
     readerRoute();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await screen.findByTestId("reader-voice-value");
     await settle(50);
     expect(screen.getByTestId("reader-voice-value")).toHaveTextContent("af_bella");
@@ -3264,10 +3152,10 @@ describe("SynthesisApp pages sharing the player", () => {
     const book = createReaderDocument({ id: "s2-book", text: "A book to read after Studio. ".repeat(20) });
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const view = render(<WebApp />);
+    const view = render(<SynthesisApp />);
 
     readerRoute();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     await settle();
@@ -3277,7 +3165,7 @@ describe("SynthesisApp pages sharing the player", () => {
     fireEvent.click(screen.getByRole("button", { name: "reader-generate" }));
     expect(mock.generation.handleGenerate).toHaveBeenCalledTimes(1);
     mock.tts.isGenerating = true;
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     mock.generation.cancelActiveGeneration.mockClear();
     mock.generation.handleStop.mockClear();
     mock.generation.resetGeneratedAudio.mockClear();
@@ -3286,7 +3174,7 @@ describe("SynthesisApp pages sharing the player", () => {
     // The listener switches to Studio while the Reader generation streams.
     fireEvent.click(screen.getByRole("link", { name: "Studio" }));
     studioRoute();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await waitFor(() => expect(mock.player.restoreAudioCache).toHaveBeenCalledWith(studioChunks, expect.anything()));
 
     const stopped = mock.generation.cancelActiveGeneration.mock.calls.length
@@ -3302,19 +3190,19 @@ describe("SynthesisApp pages sharing the player", () => {
     let resolveImport: (value: unknown) => void = () => undefined;
     const importDocument = vi.fn(() => new Promise((resolve) => { resolveImport = resolve; }));
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", documents: { importDocument }, localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", documents: { importDocument }, localTts: mock.localTts },
       configurable: true,
     });
     const book = createReaderDocument({ id: "s6-book", text: "Reader book text. ".repeat(30) });
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const view = render(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    const view = render(<SynthesisApp />);
 
     fireEvent.click(screen.getByRole("button", { name: "studio-import" }));
     expect(importDocument).toHaveBeenCalled();
 
     readerRoute();
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     await settle();
@@ -3334,18 +3222,18 @@ describe("SynthesisApp pages sharing the player", () => {
 
     // Studio has the imported script when it is shown again.
     studioRoute();
-    view.rerender(<SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />);
+    view.rerender(<SynthesisApp />);
     expect(screen.getByLabelText("script")).toHaveValue("Imported Studio script with enough length.");
   });
 
   it("saves the Reader's unsaved audio when the Studio tab leaves the Reader", async () => {
     routingMode.real = true;
-    window.history.replaceState(null, "", "/reader");
+    window.history.replaceState(null, "", "/desktop/reader");
     const readerChunks = [{ audio: new Float32Array([0.1, 0.2]).buffer, samplingRate: 24_000, text: "Reader part.", index: 0, total: 1 }];
     const book = createReaderDocument({ id: "s7-book", text: "Reader part. ".repeat(30) });
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     await settle(10);
@@ -3359,13 +3247,13 @@ describe("SynthesisApp pages sharing the player", () => {
 
   it("saves the Reader's unsaved audio when the browser's Back button leaves the Reader", async () => {
     routingMode.real = true;
-    window.history.replaceState(null, "", "/studio");
-    window.history.pushState(null, "", "/reader");
+    window.history.replaceState(null, "", "/desktop/studio");
+    window.history.pushState(null, "", "/desktop/reader");
     const readerChunks = [{ audio: new Float32Array([0.1, 0.2]).buffer, samplingRate: 24_000, text: "Reader part.", index: 0, total: 1 }];
     const book = createReaderDocument({ id: "s7-book", text: "Reader part. ".repeat(30) });
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await screen.findByTestId("reader-text-value");
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     await settle(10);
@@ -3373,7 +3261,7 @@ describe("SynthesisApp pages sharing the player", () => {
     mock.readerLibrary.saveAudio.mockClear();
 
     act(() => {
-      window.history.replaceState(null, "", "/studio");
+      window.history.replaceState(null, "", "/desktop/studio");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(screen.queryByTestId("reader-text-value")).not.toBeInTheDocument();
@@ -3390,7 +3278,7 @@ describe("SynthesisApp pages sharing the player", () => {
     const [section] = buildReaderSections(book.text, book.chapters);
     let resolveLoad: (value: CachedReaderAudio | null) => void = () => undefined;
     mock.readerLibrary.loadAudio.mockImplementation(() => new Promise((resolve) => { resolveLoad = resolve; }));
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     mock.generation.cancelActiveGeneration.mockClear();
     mock.generation.resetGeneratedAudio.mockClear();
@@ -3419,15 +3307,15 @@ describe("SynthesisApp pages sharing the player", () => {
     const base = createReaderDocument({ id: "s12-book", text: "A book to listen to. ".repeat(40) });
     const book: ReaderDocumentRecord = {
       ...base,
-      listening: { engine: "supertonic", voice: "Female", language: "en", playbackRate: 1, updatedAt: 5 },
+      listening: { engine: "kitten", voice: "nano:eleanor", playbackRate: 1, updatedAt: 5 },
     };
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const view = render(<WebApp />);
-    await waitFor(() => expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("supertonic"));
+    const view = render(<SynthesisApp />);
+    await waitFor(() => expect(mock.modelLoader.loadModel).toHaveBeenCalledWith("kitten"));
 
     studioRoute();
-    view.rerender(<WebApp />);
+    view.rerender(<SynthesisApp />);
     await settle(300);
     expect.soft(screen.getByTestId("creator-engine")).toHaveTextContent("Kokoro");
     expect.soft(mock.persistAppState).toHaveBeenLastCalledWith(expect.objectContaining({ model: "kokoro" }));
@@ -3435,7 +3323,7 @@ describe("SynthesisApp pages sharing the player", () => {
 
   it("keeps a Reader-side Audio8 temperature across Reader -> Studio -> Reader, and the audio saved with it", async () => {
     Object.defineProperty(window, "electron", {
-      value: { isElectron: true, platform: "darwin", arch: "arm64", localTts: mock.localTts },
+      value: { isElectron: true, audio8: {}, platform: "darwin", arch: "arm64", localTts: mock.localTts },
       configurable: true,
     });
     mock.initialAppState = { ...mock.initialAppState, desktopModels: { studio: null, reader: "audio8" } };
@@ -3448,7 +3336,7 @@ describe("SynthesisApp pages sharing the player", () => {
     };
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
-    const app = () => <SynthesisApp enableDesktopRuntimes routeBasePath="/desktop" />;
+    const app = () => <SynthesisApp />;
     const view = render(app());
     await waitFor(() => expect(mock.player.setPlaybackRate).toHaveBeenCalledWith(1.5));
     await settle();
@@ -3488,7 +3376,7 @@ describe("SynthesisApp pages sharing the player", () => {
     mock.readerLibrary.documents = [book];
     mock.readerLibrary.activeDocument = book;
     lookaheadMode.rendering = true;
-    render(<WebApp />);
+    render(<SynthesisApp />);
     await waitFor(() => expect(mock.readerLibrary.loadAudio).toHaveBeenCalled());
     await settle();
 

@@ -1,29 +1,29 @@
 # Architecture
 
-This document keeps maintainer-facing architecture details out of the top-level README.
+Open TTS has one Electron window and one renderer entry, [desktop.html](../desktop.html). The [development launcher](../scripts/dev.mjs) starts Vite on port 5173 before opening Electron. Packaged builds load the same UI from `app://-/desktop/studio`. The [preload bridge](../electron/preload.ts) exposes native operations to [the renderer](../src/main.tsx).
 
 ```mermaid
 flowchart TD
     IN["Text · EPUB · PDF · Office · Images · URL"]
     CORE["Shared core<br/>spoken-text pipeline · generation · playback · export"]
-    WEB["Browser inference<br/>Web Workers · WebGPU → WASM"]
-    BRIDGE["Rust local bridge<br/>loopback WebSocket · desktop only"]
+    RENDERER["Renderer workers<br/>WebGPU or WASM by engine"]
+    BRIDGE["Rust local bridge<br/>loopback WebSocket"]
     K["Kokoro-82M"]
-    S["Supertonic 2 / 3"]
+    S["Supertonic 3"]
     P["Kitten · Paradee · Piper"]
-    C["Chatterbox Turbo<br/>WebGPU · desktop"]
+    C["Chatterbox Turbo<br/>WebGPU required"]
     N["NeuTTS Nano / Air"]
     Q["Qwen3-TTS<br/>MLX · LibTorch"]
-    A["Audio8 TTS<br/>native ONNX Runtime · desktop"]
+    A["Audio8 TTS<br/>native ONNX Runtime"]
     OUT["WAV · FLAC · MP3 · audiobook · SRT / VTT / JSON"]
 
     IN --> CORE
-    CORE --> WEB
+    CORE --> RENDERER
     CORE --> BRIDGE
-    WEB --> K
-    WEB --> S
-    WEB --> P
-    WEB --> C
+    RENDERER --> K
+    RENDERER --> S
+    RENDERER --> P
+    RENDERER --> C
     CORE --> A
     BRIDGE --> N
     BRIDGE --> Q
@@ -36,16 +36,16 @@ flowchart TD
     A --> OUT
 ```
 
-NeuTTS and Qwen3 run through `open-tts-local-bridge`, a compiled Rust binary that Electron keeps warm behind a per-launch loopback capability token (it protects local IPC and is not user or cloud authentication). Audio8 runs its ONNX graphs in an Electron-owned Node worker thread, and Supertonic 3 uses a renderer worker. Text passes through one spoken-text pipeline (cleanup, pronunciation, normalization, then pause tags) before any engine sees it, so those tools behave the same on every engine.
+NeuTTS and Qwen3 run through `open-tts-local-bridge`, a compiled Rust binary that Electron keeps warm behind a per-launch loopback capability token (it protects local IPC and is not user or cloud authentication). Audio8 runs its ONNX graphs in an Electron-owned Node worker thread, and Supertonic 3 uses the same worker pool as the other renderer engines. Text passes through one spoken-text pipeline (cleanup, pronunciation, normalization, then pause tags) before any engine sees it, so those tools behave the same on every engine.
 
 ## Tech Stack
 
 - React 19 + TypeScript 6 in strict mode + Vite 8 + Tailwind CSS 4
-- `@huggingface/transformers` v4 for the Supertonic 2 pipeline
+- `@huggingface/transformers` v4 for Chatterbox Turbo, the Audio8 tokenizer and the Supertonic 2 benchmark
 - `onnxruntime-web` for the direct-ONNX browser engines (Supertonic 3, Kitten, Paradee, Piper, Chatterbox Turbo). Supertonic 3 and the phoneme engines import the `onnxruntime-web/webgpu` entry with the asyncify WASM build: the default entry would need the JSEP build and fail every WebGPU session
 - `onnxruntime-node` for the Electron-only Audio8 graph sessions, run natively in a `worker_threads` worker
 - `kokoro-js` v1 for Kokoro-82M generation with custom phonemization; its eSpeak NG `phonemizer` build is also served as an unbundled asset to Kitten, Paradee, and Piper
-- Electron 45 for the desktop app (the product; the web build is deprioritized)
+- Electron 45 with a single renderer entry, `desktop.html` → `src/main.tsx`
 - Rust local bridge for Electron probe/WebSocket transport
 - Vitest 5 + Testing Library + jsdom for tests
 - `lucide-react` for icons
@@ -66,7 +66,7 @@ rust/
 |-- local-tts-bridge/src/ cli.rs, neutts_backend/, qwen3/ (host, engines, runtime, target, ...)
 `-- vendor/qwen3-tts-rs   Hand-maintained snapshot (see OPEN_TTS_VENDOR.md)
 src/
-|-- apps/{web,desktop}/   Renderer shells and entrypoints
+|-- main.tsx              Electron renderer entry
 |-- models/               Engine registry: one descriptor per engine (registry.ts is the list)
 |-- shared/               SynthesisApp shell, session context, EngineRuntime contract, speech-pipeline runtime wrapper
 |-- components/           Surfaces (Studio, Reader, Voices, setup pages) and their UI; reader/, creator/, voices/, localRuntime/
@@ -78,12 +78,12 @@ src/
 
 ### Engine registry (`src/models`)
 
-`registry.ts` is the single list of engines. Each descriptor (`kokoro.ts`, `kitten.ts`, `piper.ts`, `chatterbox.ts`, `audio8.ts`, ...) is metadata plus pure functions: id, label, runtime kind (`browser-worker`, `renderer-worker`, `native-worker`, `rust-bridge`), targets (`web`, `desktop`), which picker lists it, capabilities (speed, pauses, seed, voice cloning, expression tags, streaming granularity), voices, default settings and a `parseSettings` that validates stored data, preview chunking, credits, and `signatureParts` (the inputs that shape audio, which drive Reader cache signatures). The `EngineId`, `BrowserEngineId`, `DesktopInlineEngineId` and related unions derive from the registry. Descriptors must stay safe for the web bundle: no `electron/` imports, no worker modules, no React, and no `onnxruntime-web` runtimes (use runtime-free modules such as `src/lib/phonemeModels.ts`).
+`registry.ts` is the single list of engines. Each descriptor (`kokoro.ts`, `kitten.ts`, `piper.ts`, `chatterbox.ts`, `audio8.ts`, ...) is metadata plus pure functions: id, label, runtime kind (`browser-worker`, `renderer-worker`, `native-worker`, `rust-bridge`), which picker lists it, capabilities (speed, pauses, seed, voice cloning, expression tags, streaming granularity), voices, default settings and a `parseSettings` that validates stored data, preview chunking, credits, and `signatureParts` (the inputs that shape audio, which drive Reader cache signatures). The `EngineId`, `BrowserEngineId`, `DesktopInlineEngineId` and related unions derive from the registry. Descriptors must stay safe for the renderer: no `electron/` imports, no worker modules, no React, and no `onnxruntime-web` runtimes (use runtime-free modules such as `src/lib/phonemeModels.ts`).
 
 ### Adding an engine
 
 1. Add `src/models/<id>.ts` exporting a descriptor, and one line in `ENGINES` in `registry.ts`. The id unions, pickers, labels, routes, persistence (`tts-engine-settings-v1`) and Reader cache signatures follow from it.
-2. Implement the runtime. A browser engine adds a worker under `src/workers/` built on `src/workers/kit` (see below) and a pinned manifest in `src/workers/manifests/` (generate it with `node scripts/pin-hf-assets.mjs --repo ... --revision ... --include ... --name ... --out ...`; `--check` verifies it). A native ONNX engine adds an `electron/nativeModels` descriptor and asset table, a worker built on `startNativeModelWorker`, and a client subclass of `NativeModelWorkerClient`. A Rust-bridge engine implements `ws::Backend` in the bridge, keeps its payload validation in a model-free `request.rs` in `rust/bridge-core`.
+2. Implement the runtime. A pooled engine adds a factory in `src/hooks/browserWorkers.ts`, a worker under `src/workers/` built on `src/workers/kit` (see below) and a pinned manifest in `src/workers/manifests/` (generate it with `node scripts/pin-hf-assets.mjs --repo ... --revision ... --include ... --name ... --out ...`; `--check` verifies it). A native ONNX engine adds an `electron/nativeModels` descriptor and asset table, a worker built on `startNativeModelWorker`, and a client subclass of `NativeModelWorkerClient`. A Rust-bridge engine implements `ws::Backend` in the bridge, keeps its payload validation in a model-free `request.rs` in `rust/bridge-core`.
 3. Provide an `EngineRuntime` (`src/shared/engineRuntime.ts`) and register it in the orchestrator (`useEngineOrchestrator`), plus its settings type in `EngineSynthesisSettings`.
 4. Add the new id to every exhaustive switch over engines, notably `src/lib/readerListening.ts` (the Reader listening profiles); these switches have no default branch, so TypeScript fails the build until the new id is handled.
 5. Add credits (the descriptor's `credits`), the README model table, `docs/credits.md`, and the model table in `docs/user-guide.md`, then run `npm run lint`, `npm run typecheck`, and the tests.
@@ -94,9 +94,9 @@ src/
 
 ### EngineRuntime and the orchestrator
 
-Every engine implements the `EngineRuntime` contract in `src/shared/engineRuntime.ts`. Its `synthesize(request)` renders a self-contained request (text, per-engine settings, tuning, optional seed and `AbortSignal`) to an `AsyncIterable` of chunks. Requests run one at a time per engine in FIFO order, wait for and block that engine's surface generation, are abortable, report errors per request, and never touch the shared player. Look-ahead, audiobook export, previews, variations, and dialogue all use it. Qwen3's queue also waits out the bridge's 500 ms admission window (600 ms) after the last completed request.
+Every Studio and Reader engine implements the `EngineRuntime` contract in `src/shared/engineRuntime.ts`. Its `synthesize(request)` renders a self-contained request (text, per-engine settings, tuning, optional seed and `AbortSignal`) to an `AsyncIterable` of chunks. Requests run one at a time per engine in FIFO order, wait for and block that engine's surface generation, are abortable, report errors per request, and never touch the shared player. Look-ahead, audiobook export, previews, variations, and dialogue all use it. Qwen3's queue also waits out the bridge's 500 ms admission window (600 ms) after the last completed request.
 
-`useEngineOrchestrator` holds all runtimes in one keyed map and wraps each runtime's `synthesize()` in the spoken-text pipeline (below). It keeps the user's chosen model and derives the active model from what can run, so a device without WebGPU keeps a saved Chatterbox choice but runs the default engine, and requests no worker for the unavailable one. `useModelLoader` is a worker pool keyed by registry browser ids: only the selected engine's worker starts, unused workers are evicted after 15 s (`BROWSER_MODEL_IDLE_EVICT_MS`), and `acquireWorker` loads an engine on demand for background requests.
+`useEngineOrchestrator` holds all runtimes in one keyed map and wraps each runtime's `synthesize()` in the spoken-text pipeline (below). It keeps the user's chosen model and derives the active model from what can run, so a device without WebGPU keeps a saved Chatterbox choice but runs the default engine, and requests no worker for the unavailable one. `useModelLoader` manages the engines in `WORKER_ENGINE_IDS`. It starts the selected worker on demand and evicts unused workers after 15 seconds (`BROWSER_MODEL_IDLE_EVICT_MS`). Background requests call `acquireWorker` to hold a worker until they finish.
 
 ### Reader session
 
@@ -108,7 +108,7 @@ Every engine implements the `EngineRuntime` contract in `src/shared/engineRuntim
 
 ### Voice Library
 
-`src/lib/voiceLibrary/` holds the store (presets, clones, designed voices, favorites, tags, preview cache), the catalog that merges every engine's voices with the user's, `presetRequest.ts` (builds the real synthesize request for a voice, so the preview key covers every render-affecting input), `portable.ts` (`.voice.zip` import and export with central-directory inspection before reading), and the clone wizard flow. Reference clips are analyzed, trimmed, and resampled by `src/lib/referenceAudio.ts`; microphone capture uses an AudioWorklet (`micCapture.worklet.ts`) with a MediaRecorder fallback. Chatterbox clones are registered through a clip resolver that attaches for the session. The Voices page exists only on desktop.
+`src/lib/voiceLibrary/` holds the store (presets, clones, designed voices, favorites, tags, preview cache), the catalog that merges every engine's voices with the user's, `presetRequest.ts` (builds the real synthesize request for a voice, so the preview key covers every render-affecting input), `portable.ts` (`.voice.zip` import and export with central-directory inspection before reading), and the clone wizard flow. Reference clips are analyzed, trimmed, and resampled by `src/lib/referenceAudio.ts`; microphone capture uses an AudioWorklet (`micCapture.worklet.ts`) with a MediaRecorder fallback. Chatterbox clones are registered through a clip resolver that attaches for the session. The Voices page loads on first visit.
 
 ### Spoken-text pipeline
 
@@ -121,28 +121,20 @@ so opening the app does not parse code for surfaces the session never reaches.
 Tests that assert into one of those subtrees must await its mount
 (`findBy*`/`waitFor`) rather than querying synchronously after `render`.
 
-The Audio8 runtime is spread across `electron/` by ownership rather than by
-feature: `audio8Model.ts` holds the pinned revisions, asset table, and voice
-catalogue that every other module reads; `audio8NativeWorker.ts` is the worker
-thread that downloads, loads, and runs the graphs; `audio8AssetCache.ts` does
-the download and integrity verification; `audio8SharedTask.ts` provides the
-reference-counted single-flight both use; `audio8NativeClient.ts` is the
-main-process client that owns the worker; `audio8Cache.ts` reports, clears, and
-prunes the on-disk cache; and `audio8Threading.ts` picks the intra-op thread
-count. The renderer half is `src/hooks/useAudio8Runtime.ts` and
-`src/components/Audio8InlineSettings.tsx`, with display metadata in
-`src/constants.ts`.
+### Audio8
+
+[Audio8 model metadata](../electron/audio8Model.ts) pins the asset revisions and voice catalog. The [native client](../electron/audio8NativeClient.ts) owns the [worker thread](../electron/audio8NativeWorker.ts) that loads and runs the ONNX graphs. [Audio8AssetCache](../electron/audio8AssetCache.ts) verifies downloads, [SharedTaskGroup](../electron/nativeModels/sharedTask.ts) lets callers share pending work, and [audio8Cache.ts](../electron/audio8Cache.ts) manages the on-disk files. The [runtime hook](../src/hooks/useAudio8Runtime.ts) connects the worker to [the inline settings](../src/components/Audio8InlineSettings.tsx).
 
 ## Worker Protocol
 
-The browser inference path is a strict message contract between the main thread and Web Workers. The canonical TypeScript definitions live in `src/types.ts`.
+The renderer communicates with its Web Workers through a typed message protocol. The canonical TypeScript definitions live in `src/types.ts`.
 
 ```text
-Main -> Worker:  LOAD, GENERATE, ABORT, CANCEL
-Worker -> Main:  LOAD_PROGRESS, READY, AUDIO_CHUNK, GENERATION_COMPLETE, ABORTED, CANCELLED, ERROR
+Renderer -> Worker:  LOAD, GENERATE, ABORT, CANCEL
+Worker -> Renderer:  LOAD_PROGRESS, READY, AUDIO_CHUNK, GENERATION_COMPLETE, ABORTED, CANCELLED, ERROR
 ```
 
-The browser workers (Kokoro, Supertonic 2 and 3, Kitten, Paradee, Piper, Chatterbox Turbo) share `src/workers/kit` (messaging, run lock, progress, backend fallback, chunk emission, prefetch, and `phonemeWorker.ts` for the phoneme-model engines). The rules in `src/types.ts`:
+The renderer workers (Kokoro, Supertonic 3, Kitten, Paradee, Piper, Chatterbox Turbo) and the benchmark’s Supertonic 2 worker share `src/workers/kit` (messaging, run lock, progress, backend fallback, chunk emission, prefetch, and `phonemeWorker.ts` for the phoneme-model engines). The rules in `src/types.ts`:
 
 - `LOAD`s are serialized, and no progress follows `READY` or `ERROR`.
 - Every `AUDIO_CHUNK`, `GENERATION_COMPLETE`, and generate `ERROR` echoes the request's `generationId`.
@@ -191,15 +183,15 @@ shutdown, or the five-minute deadline, keeping parser CPU work and native parser
 state out of the long-lived main process. EPUB bytes are transferred to the
 renderer, where archive and document structure are parsed under separate limits.
 
-## Browser Audio Path
+## Renderer Audio Path
 
-This contract applies to Studio, Reader, and Electron local-runtime playback. Browser models stream chunks from Web Workers; Supertonic 3 uses a separate worker imported only by the Electron renderer. Electron local-runtime pages (NeuTTS and Qwen3) generate through the resident Rust WebSocket bridge worker (`electron/webSocketBridgeWorker.ts` driving `open-tts-local-bridge --action serve-ws`), which streams binary Float32 audio chunks that the renderer schedules through the same Web Audio player. Qwen3 runs in-process through the pinned `qwen3-tts-rs` `TTSInference` APIs: the target package supplies MLX on Apple Silicon or LibTorch on Windows x64, and the bridge dynamically resolves Metal/CUDA availability with a provider-local CPU fallback. Long Qwen jobs carry ordered continuation metadata through main-process admission, reuse Base reference features by worker-session key, and roll back audio from a failed section before exposing partial results. CustomVoice, Base voice cloning, and VoiceDesign share this runtime contract; there is no Candle or upstream Qwen worker fallback. Audio8 uses neither transport: the renderer asks the main process over IPC, the main process runs the graphs in a Node worker thread, and each request returns one Float32 buffer that the renderer schedules through the same player. See [Desktop local runtimes](./local-runtimes.md) for the bridge protocol and the Audio8 worker.
+This contract applies to Studio, Reader, and Electron local-runtime playback. The renderer’s six Web Workers stream chunks through the same pool. Electron local-runtime pages (NeuTTS and Qwen3) generate through the resident Rust WebSocket bridge worker (`electron/webSocketBridgeWorker.ts` driving `open-tts-local-bridge --action serve-ws`), which streams binary Float32 audio chunks that the renderer schedules through the same Web Audio player. Qwen3 runs in-process through the pinned `qwen3-tts-rs` `TTSInference` APIs: the target package supplies MLX on Apple Silicon or LibTorch on Windows x64, and the bridge dynamically resolves Metal/CUDA availability with a provider-local CPU fallback. Long Qwen jobs carry ordered continuation metadata through main-process admission, reuse Base reference features by worker-session key, and roll back audio from a failed section before exposing partial results. CustomVoice, Base voice cloning, and VoiceDesign share this runtime contract; there is no Candle or upstream Qwen worker fallback. Audio8 uses neither transport: the renderer asks the main process over IPC, the main process runs the graphs in a Node worker thread, and each request returns one Float32 buffer that the renderer schedules through the same player. See [Desktop local runtimes](./local-runtimes.md) for the bridge protocol and the Audio8 worker.
 
 - Playback uses the Web Audio API: `AudioContext` + `AudioBufferSourceNode`.
 - Audio chunks are `Float32Array`.
 - Streaming chunk handling keeps playback/export refs immediate, while `useTTS` stats/progress and `useAudioPlayer` segment/timeline UI state are coalesced to the next UI frame to avoid per-chunk React render pressure.
 - The playback position is **not** React state. It advances every animation frame, so `useAudioPlayer` publishes it through a `PlaybackClock` external store (`src/lib/playbackClock.ts`); components subscribe with `usePlaybackTime` at a leaf that needs frame-rate updates, or with `usePlaybackSelector` to re-render only when a derived value (an active word index, a whole-second readout) changes. Effects and callbacks read it imperatively via `getCurrentTime()`. Adding `currentTime` back to a render path re-renders the whole app 60 times a second.
-- The player materialises `AudioBuffer`s and source nodes only `AUDIO_PLAYER_SCHEDULE_HORIZON_SECONDS` ahead of the playhead and releases decoded buffers `AUDIO_PLAYER_RETAIN_BEHIND_SECONDS` behind it, rebuilding them from the retained Float32 PCM on a seek. Because the horizon is short, the schedule is topped up both from the animation-frame loop and from a one-second timer, so playback does not run dry in a hidden browser tab where frames stop. The Electron window additionally sets `backgroundThrottling: false`.
+- The player materialises `AudioBuffer`s and source nodes only `AUDIO_PLAYER_SCHEDULE_HORIZON_SECONDS` ahead of the playhead and releases decoded buffers `AUDIO_PLAYER_RETAIN_BEHIND_SECONDS` behind it, rebuilding them from the retained Float32 PCM on a seek. Because the horizon is short, the schedule is topped up both from the animation-frame loop and from a one-second timer, so playback does not run dry in a hidden browser tab where frames stop. [Background activity](../src/hooks/useBackgroundActivity.ts) disables Electron throttling during playback, synthesis and audio export. Throttling resumes three seconds after the last activity ends. Native window hide and minimize events request a progress save even when Chromium still reports a visible page. Windows session-end queries also request pending document writes without stopping the SQLite worker.
 - Export runs in `export.worker.ts` as a streaming pipeline: post-process (trim, pad, fade, smooth joins) -> polyphase resample -> gain -> true-peak limiter (4x plus an 8x safety stage) -> encoder, in `src/lib/audio/`. Formats are `wav-f32`, `wav-pcm24`, `wav-pcm16`, `flac` (16/24-bit), and `mp3`; loudness presets (streaming, podcast, broadcast, ACX) take up to four mastering passes. The worker protocol streams one chunk per message with progress and cancel, and allows a single export in flight; the worker still buffers all input PCM and the encoded output (the WAV header, FLAC `STREAMINFO`, and ID3 tag depend on the finished result).
 - Sample rate comes from model output unless the user selects an export resample target. MP3 floors at 64 kbps and caps at 160 kbps below 32 kHz.
 - Captions are retimed with the same chunk post-processor an export uses, so trim, padding, and fades move the cues, and are laid out as readable cues (two 42-character lines, 7 s at most, 0.8 s minimum hold).
@@ -211,29 +203,30 @@ Reader keeps the complete normalized document and its real chapter table of cont
 - Progress, bookmarks, notes, and chapter navigation use absolute whole-book text offsets. Audio segment offsets and playback time remain local to the active section; `SynthesisApp` translates between the two boundaries.
 - Section IDs are derived from stable chapter IDs and their in-chapter order. They are not a second table of contents.
 - Generated PCM is cached independently by `[documentId, sectionId]`. A signature of section text plus model, voice, quality, and tuning invalidates only incompatible audio. Persistent storage uses small metadata records for LRU pruning and is bounded to 96 sections or 512 MiB; the faster session-memory LRU is separately bounded to 12 sections or 192 MiB.
-- The web build uses IndexedDB version 3 for document, settings, and section-audio stores. Electron uses the public-domain SQLite engine bundled with its Node.js runtime, owns the connection in a dedicated worker, and streams PCM to that worker in bounded chunks. It stores the same Reader contract under the local app-data directory. See [Local persistence](./storage.md).
-- IndexedDB upgrades delete the obsolete document-level `audio` store rather than migrating it. Records loaded from older profiles are normalized in memory to add section IDs while preserving book text and annotations.
+- Electron uses the public-domain SQLite engine bundled with its Node.js runtime, owns the connection in a dedicated worker, and streams PCM to that worker in bounded chunks. It stores the same Reader contract under the local app-data directory. See [Local persistence](./storage.md).
+- [The legacy importer](../src/lib/legacyReaderImport.ts) opens the existing IndexedDB version in read-only mode. It normalizes old document records, uses the newest progress for each book and leaves the original database intact. All new Reader writes go to SQLite.
 - The first desktop read imports documents a pre-SQLite release left in the renderer's IndexedDB, ahead of the "empty library, seed a starter document" path, so an upgrade never presents an empty library. Cached audio is not carried over; the IndexedDB copy is left intact.
-- Quitting the desktop app asks each renderer to flush its debounced Reader writes and waits for them before closing the worker; window and tab teardown flush the same way on both targets.
+- Quitting the desktop app asks each renderer to flush its debounced Reader writes and waits for them before closing the worker. Closing the window also flushes pending writes.
 - At a section boundary, Reader flushes the completed cache before restoring a compatible next section or generating it. Automatic continuation is a persisted Reader preference, enabled by default, and can be disabled.
 - Signatures are version 2 and hash only the inputs the selected engine reads (`signatureParts`, plus a fingerprint of the spoken-text pipeline when it changes the text). Version 1 entries whose inputs match are recognized and re-saved under version 2; others regenerate once.
 - Progress is a separate small record (throttled to every 5 s while playing; written on pause, hide, and quit), so playing never rewrites the book. The metadata store keeps each section's signature and `synthesisComplete`, so the cache can answer "is this section complete" without reading its audio.
 - Exact-word seeking (double-click, contents, search) uses the shared word-timing estimator in `src/lib/text/wordTiming.ts`, which Reader highlighting and captions also use.
-- Audiobook export (`src/lib/audiobook/`) plans chapters, renders any section that is not cached through the shared synthesize queue into the export's own bounded resume store (256 MiB, oldest chapters dropped; cleared after success), encodes each chapter to MP3, and writes either one MP3 with `CHAP`/`CTOC` markers or a zip of numbered chapters with a playlist and cover. Chapter durations come from counting MP3 Layer III frames. Chapters are encoded separately, so a boundary can carry a few milliseconds of encoder padding.
+- Audiobook export (`src/lib/audiobook/`) plans chapters, renders any section that is not cached through the shared synthesize queue into the export's own bounded resume store (256 MiB, oldest chapters dropped; cleared after success), encodes each chapter to MP3, and writes either one MP3 with `CHAP`/`CTOC` markers or a zip of numbered chapters with a playlist and cover. [Audiobook IPC](../electron/ipc/registerAudiobookIpc.ts) matches the originating window, origin and blob URL, then waits for Electron’s download result. Only a completed download releases the retry cache. Chapter durations come from counting MP3 Layer III frames. Chapters are encoded separately, so a boundary can carry a few milliseconds of encoder padding.
 
 ## Model-Specific Notes
 
 - **Kokoro** builds inference units through `buildKokoroInferenceUnits()` in `src/lib/chunking.ts`, merging sentence ranges up to the selected backend budget and splitting oversized single ranges before generation. It calls `tts.generate(string, ...)` per unit; `tts.stream()` is not used. `list_voices()` may return `void` in some `kokoro-js` versions, so fallback voices are required. Because `kokoro-js` 1.2.1 does not forward a model `revision`, the worker pins Transformers.js's remote path template to the immutable Kokoro revision and separately rewrites model/voice fetch URL variants to that revision. WebGPU loads run a small warmup generation before READY, forced reload disposes the previous model when supported, and WASM fallback sets a safe multi-thread count when cross-origin isolation allows SharedArrayBuffer.
-- **Supertonic 2 and 3** build semantic units for headings, lists, quotes, code, sentences, and paragraph boundaries, then adapt target and maximum chunk sizes to the active backend and quality. Failed chunks are subdivided and retried with bounded depth. Inter-chunk pauses are shaped by boundary kind (`none`, comma, sentence, or paragraph) and user overrides; they are not a fixed 0.5-second pad. Per-file download progress is aggregated dynamically. Supertonic 2 is web/iOS-only; Electron does not list or initialize its worker. Supertonic 3's revision-pinned direct ONNX runtime, 31-language table, and preset style loader exist only in the desktop dependency graph. The app-level `onnxruntime-web` version is an exact lockstep dependency of Transformers.js because both consumers use its emitted WASM assets; upgrading it independently can create an ABI mismatch, so `vite.onnxRuntimeVersion.test.ts` guards that relationship until Transformers.js moves to a stable runtime release.
-- **Audio8** is desktop-only and native: `electron/audio8NativeWorker.ts` runs three `onnxruntime-node` CPU sessions in a worker thread — a slow autoregressive transformer that emits one semantic token and a hidden state per frame, a fast transformer that expands that hidden state into the remaining acoustic codebooks, and a codec decoder that turns the finished code matrix into 44.1 kHz Float32 PCM. Everything shape-dependent (sequence lengths, layer and head counts, codebook size, token ids) is read from the model's own `runtime_manifest.json` rather than hard-coded, and everything repository-dependent (pinned model and voice-Space revisions, asset table, voice ids, text limit) lives in `electron/audio8Model.ts`. The renderer keeps only display metadata for the same voices in `src/constants.ts`, because importing the desktop module would pull the download machinery into the web bundle; `vite.audio8Catalogue.test.ts` asserts the two lists and the quoted download size stay in agreement. The sampler is seeded (mulberry32, seed 42), so one text, voice, and revision reproduce the same audio, which is what makes a regression in the inference loop detectable. The renderer chunks text to 180 characters because the voice-reference prompt is re-prefilled before every chunk's first token, while the IPC boundary independently rejects anything over `AUDIO8_MAX_TEXT_CHARACTERS` (1,000) so a malformed payload cannot pin a core. Intra-op threads use up to four Apple performance cores on arm64 macOS and `min(6, availableParallelism())` elsewhere; using efficiency cores hurts latency, while the cap avoids the memory-bandwidth regression measured above four threads on M1 Pro. The app-level `onnxruntime-node` version is pinned exactly and re-pinned through `overrides`: Transformers.js and `kokoro-js` depend on it too, Transformers.js imports it from a static top-level import, and the Audio8 worker loads both — so a second resolved copy would load a second native ONNX Runtime into that one thread. `vite.onnxRuntimeVersion.test.ts` therefore checks the installed version and that the whole lockfile resolves exactly one.
+- **Supertonic 2 and 3** build semantic units for headings, lists, quotes, code, sentences, and paragraph boundaries, then adapt target and maximum chunk sizes to the active backend and quality. Failed chunks are subdivided and retried with bounded depth. Inter-chunk pauses are shaped by boundary kind (`none`, comma, sentence, or paragraph) and user overrides; they are not a fixed 0.5-second pad. Per-file download progress is aggregated dynamically. The benchmark keeps the older Supertonic 2 worker for historical comparisons. Studio and Reader use the Supertonic 3 worker with its own 31-language table and preset style loader. The app-level `onnxruntime-web` version is an exact lockstep dependency of Transformers.js because both consumers use its emitted WASM assets; upgrading it independently can create an ABI mismatch, so `vite.onnxRuntimeVersion.test.ts` guards that relationship until Transformers.js moves to a stable runtime release.
+- **Audio8** is desktop-only and native: `electron/audio8NativeWorker.ts` runs three `onnxruntime-node` CPU sessions in a worker thread — a slow autoregressive transformer that emits one semantic token and a hidden state per frame, a fast transformer that expands that hidden state into the remaining acoustic codebooks, and a codec decoder that turns the finished code matrix into 44.1 kHz Float32 PCM. Everything shape-dependent (sequence lengths, layer and head counts, codebook size, token ids) is read from the model's own `runtime_manifest.json` rather than hard-coded, and everything repository-dependent (pinned model and voice-Space revisions, asset table, voice ids, text limit) lives in `electron/audio8Model.ts`. The renderer keeps only display metadata for the same voices in `src/constants.ts`, because importing the desktop module would pull the download machinery into the renderer bundle; `vite.audio8Catalogue.test.ts` asserts the two lists and the quoted download size stay in agreement. The sampler is seeded (mulberry32, seed 42), so one text, voice, and revision reproduce the same audio, which is what makes a regression in the inference loop detectable. The renderer chunks text to 180 characters because the voice-reference prompt is re-prefilled before every chunk's first token, while the IPC boundary independently rejects anything over `AUDIO8_MAX_TEXT_CHARACTERS` (1,000) so a malformed payload cannot pin a core. Intra-op threads use up to four Apple performance cores on arm64 macOS and `min(6, availableParallelism())` elsewhere; using efficiency cores hurts latency, while the cap avoids the memory-bandwidth regression measured above four threads on M1 Pro. The app-level `onnxruntime-node` version is pinned exactly and re-pinned through `overrides`: Transformers.js and `kokoro-js` depend on it too, Transformers.js imports it from a static top-level import, and the Audio8 worker loads both — so a second resolved copy would load a second native ONNX Runtime into that one thread. `vite.onnxRuntimeVersion.test.ts` therefore checks the installed version and that the whole lockfile resolves exactly one.
 
 - **Kitten, Paradee, and Piper** are single-graph phoneme models on `onnxruntime-web`. Kitten TTS 2 has three sizes, each its own pinned repository (`src/workers/manifests/kittenPico.ts`, `kittenNano.ts`, `kittenMini.ts`); the voice id names the size (`nano:eleanor`), and the worker opens one size at a time, downloading another the first time one of its voices is asked for, as Piper does with voices. It reads exact per-word timings from the model's duration output and runs on WebGPU (falling back to WASM on the same bytes; warm-up rejects non-finite audio). Its graphs carry one float64 Cast that onnxruntime-web cannot run, which `src/lib/onnxFloat64.ts` rewrites to float32 in the verified bytes before a session is created. Paradee and Piper are CPU/WASM by design, so the footer does not show a Wasm/CPU badge for them. Piper's catalog (`src/workers/manifests/piperVoices.ts`, generated by `scripts/pin-piper-voices.mjs`) follows each voice's training lineage and excludes any voice with a non-permissive or unresolvable ancestor.
 - **Chatterbox Turbo** needs WebGPU: its quantized graphs use `GatherBlockQuantized`, which the WASM provider lacks. References are prepared to a trimmed, normalized 24 kHz window (at most 10 s) and only that clip is copied per worker.
 
-## Browser Support Notes
+## Renderer model support
 
-- Desktop web browsers expose Kokoro, Supertonic 2, Kitten, Paradee, and Piper; the Electron shell exposes Supertonic 3 instead of Supertonic 2 and adds Chatterbox Turbo (WebGPU only).
-- iPhone and iPad browsers expose Supertonic only; Kokoro is disabled there pending validation.
+- `WORKER_ENGINE_IDS` lists the six renderer workers. `useModelLoader` owns startup, retry, cancellation and idle eviction. Supertonic 3 keeps a separate generation adapter for language, seeds and its independent Studio and Reader selections.
+- The registry distinguishes stored engine identifiers from selectable ones. The orchestrator checks runtime availability before applying a preset or restoring settings. Reader previews and Supertonic 3 synthesis use the same chunking function, including shorter passages in Japanese and Korean.
+- Supertonic 2 stays registered for older settings and the inference benchmark. Its worker and the benchmark page are excluded from the desktop bundle.
 - WebGPU is preferred where available; WASM fallback is supported where the selected model is enabled.
-- Electron enables Chromium's `enable-unsafe-webgpu` switch because WebGPU is otherwise unavailable in the packaged desktop shell.
-- Cross-origin isolation matters. The Vite dev server and the Electron shell send COOP/COEP headers; without them, WASM fallback degrades to single-threaded execution.
+- macOS and Windows use Chromium’s default WebGPU eligibility checks. Only the Linux development path enables `enable-unsafe-webgpu` and Vulkan. The inference benchmark sets its own switches.
+- Cross-origin isolation matters. The Vite server and Electron both set COOP and COEP. The [production protocol handler](../electron/appWindow.ts) sets COEP directly on JavaScript responses too, because worker scripts can bypass the session header listener. When both handlers run, the listener replaces existing COOP and COEP keys regardless of casing. Chromium rejects a list of COEP values.

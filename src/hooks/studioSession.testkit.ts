@@ -12,7 +12,6 @@ import type { SynthesisSession } from "../shared/useSynthesisSessionState";
 
 export const FAKE_SETTINGS = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "F1", language: "en" },
   audio8: { voice: "narrator" },
   supertonic3: { voice: "M1", language: "en" },
   qwen3: {
@@ -74,7 +73,6 @@ export function createStudioHarness(initial: Partial<StudioHarnessState> = {}) {
     changeAudio8Voice: vi.fn(),
     changeSupertonic3Voice: vi.fn(),
     changeSupertonic3Language: vi.fn(),
-    changeSupertonicLanguage: vi.fn(),
     changeQuality: vi.fn(),
     onSpeedChange: vi.fn(),
     selectDesktop: vi.fn(),
@@ -118,6 +116,7 @@ export function createStudioHarness(initial: Partial<StudioHarnessState> = {}) {
         },
         studio: { text: state.text, engineId: state.engineId, runtime: { isGenerating: state.isGenerating }, changeText: calls.changeText, changeModel: calls.changeModel },
         engines: {
+          isEngineAvailable: () => true,
           surfaceEngineSettings: FAKE_SETTINGS,
           runtimes: new Proxy({}, { get: () => runtime }),
           desktopModelOptions: {
@@ -127,7 +126,6 @@ export function createStudioHarness(initial: Partial<StudioHarnessState> = {}) {
           changeAudio8Voice: calls.changeAudio8Voice,
           changeSupertonic3Voice: calls.changeSupertonic3Voice,
           changeSupertonic3Language: calls.changeSupertonic3Language,
-          changeSupertonicLanguage: calls.changeSupertonicLanguage,
           changeQuality: calls.changeQuality,
         },
         creator: {

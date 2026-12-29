@@ -9,7 +9,6 @@ import {
   buildClonedVoice,
   targetsNeedTranscript,
   type ClipSource,
-  type TranscribeClip,
   type TrimRange,
 } from "../../lib/voiceLibrary/cloneWizard";
 import type { VoiceRecord } from "../../lib/voiceLibrary/types";
@@ -37,8 +36,6 @@ export interface CloneWizardProps {
   library: Pick<UseVoiceLibraryReturn, "createVoice">;
   /** Open a saved voice in Studio or the Reader. */
   onUse?: (record: VoiceRecord, surface: ApplySurface) => Promise<ApplyResult>;
-  /** Automatic transcription; when given, the transcript step offers a Transcribe button. */
-  transcribe?: TranscribeClip;
   createRecorder?: UseMicRecorderOptions["createRecorder"];
   createAudio?: CreateAuditionAudio;
   /** False while the wizard is hidden; a recording in progress is stopped, never left running unseen. */
@@ -76,7 +73,7 @@ function CheckList({ checks }: { checks: readonly ReferenceCheck[] }) {
  * Instant Voice Cloning: record or choose a sample, trim it with feedback on
  * its quality for each engine, type what it says, and save it to the library.
  */
-export function CloneWizard({ library, onUse, transcribe, createRecorder, createAudio, active = true }: CloneWizardProps) {
+export function CloneWizard({ library, onUse, createRecorder, createAudio, active = true }: CloneWizardProps) {
   const [step, setStep] = useState(0);
   const sectionRef = useRef<HTMLElement>(null);
   // Moving between steps unmounts the control that was pressed (Next on the
@@ -93,12 +90,9 @@ export function CloneWizard({ library, onUse, transcribe, createRecorder, create
   const [description, setDescription] = useState("");
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const [transcribing, setTranscribing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ record: VoiceRecord; warnings: ReferenceCheck[] } | null>(null);
   const [useMessage, setUseMessage] = useState<ApplyResult | null>(null);
-  const transcribeAbort = useRef<AbortController | null>(null);
 
   const mic = useMicRecorder({ createRecorder });
   const audition = useAudition(createAudio);
@@ -111,7 +105,6 @@ export function CloneWizard({ library, onUse, transcribe, createRecorder, create
   }, [active, micState, stopMic]);
 
   // A transcription still running when the wizard goes away is abandoned.
-  useEffect(() => () => transcribeAbort.current?.abort(), []);
 
   const settings = useMemo(() => ({ range, targets, transcript, normalize }), [normalize, range, targets, transcript]);
   const assessment = useMemo(
@@ -187,28 +180,6 @@ export function CloneWizard({ library, onUse, transcribe, createRecorder, create
       setSourceError("The clip could not be played.");
     });
   }, [audition, range.endSec, range.startSec, source]);
-
-  const runTranscribe = useCallback(async () => {
-    if (!source || !transcribe) return;
-    transcribeAbort.current?.abort();
-    const controller = new AbortController();
-    transcribeAbort.current = controller;
-    setTranscribing(true);
-    setTranscribeError(null);
-    try {
-      const from = Math.round(range.startSec * source.sampleRate);
-      const to = Math.round(range.endSec * source.sampleRate);
-      const text = await transcribe({ samples: source.samples.slice(from, to), sampleRate: source.sampleRate, language }, controller.signal);
-      if (!controller.signal.aborted) setTranscript(text.trim());
-    } catch (error) {
-      if (!controller.signal.aborted) setTranscribeError(error instanceof Error ? error.message : "The clip could not be transcribed.");
-    } finally {
-      if (transcribeAbort.current === controller) {
-        transcribeAbort.current = null;
-        setTranscribing(false);
-      }
-    }
-  }, [language, range.endSec, range.startSec, source, transcribe]);
 
   const save = useCallback(async () => {
     if (!source) return;
@@ -400,12 +371,6 @@ export function CloneWizard({ library, onUse, transcribe, createRecorder, create
             />
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            {/* Seam for automatic transcription: pass `transcribe` to enable it. */}
-            {transcribe && (
-              <button type="button" className={secondaryButtonClass} disabled={transcribing} onClick={() => void runTranscribe()}>
-                {transcribing ? "Transcribing…" : "Transcribe automatically"}
-              </button>
-            )}
             <label className="flex items-center gap-2 text-xs font-medium text-text-secondary">
               Language
               <select aria-label="Clip language" value={language} onChange={(event) => setLanguage(event.target.value)} className={inputClass} style={{ width: "auto" }}>
@@ -413,7 +378,6 @@ export function CloneWizard({ library, onUse, transcribe, createRecorder, create
               </select>
             </label>
           </div>
-          {transcribeError && <p role="alert" className={errorCalloutClass}>{transcribeError}</p>}
           {needsTranscript && transcript.trim().length > 0 && <CheckList checks={assessment.checks.filter((check) => check.id === "transcript")} />}
           {targets.some((target) => !referenceTargetNeedsTranscript(target)) && needsTranscript && (
             <p className="text-2xs text-text-muted">Chatterbox ignores the transcript; the other engines you chose use it.</p>

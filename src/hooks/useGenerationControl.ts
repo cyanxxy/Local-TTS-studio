@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { concatFloat32Arrays } from "../lib/audio";
 import type { GenerationTuningSettings, ModelType } from "../types";
 import type { UseAudioPlayerReturn } from "./useAudioPlayer";
-import type { UseModelLoaderReturn } from "./useModelLoader";
 import type { UseTTSReturn } from "./useTTS";
 import { abortWorkerGeneration, observeWorkerGeneration, workerGenerateRequest } from "./workerGeneration";
 
@@ -10,7 +9,7 @@ interface UseGenerationControlOptions {
   activeModel: ModelType;
   canGenerate: boolean;
   generationSettings: GenerationTuningSettings;
-  getWorker: UseModelLoaderReturn["getWorker"];
+  getWorker: (model: ModelType) => Worker | null;
   hardRestartModel: (model: ModelType) => void;
   player: UseAudioPlayerReturn;
   /** The text a retake regenerates a stored segment with; defaults to the segment's own text. */

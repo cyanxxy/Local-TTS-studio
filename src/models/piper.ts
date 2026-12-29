@@ -159,7 +159,6 @@ export const piperEngine = {
   label: "Piper",
   params: PIPER_PARAMS,
   runtime: "browser-worker",
-  targets: ["web", "desktop"],
   picker: "browser",
   wasmOnly: true,
   capabilities,

@@ -59,7 +59,6 @@ export const kokoroEngine = {
   label: MODELS.kokoro.label,
   params: KOKORO_PARAMS,
   runtime: "browser-worker",
-  targets: ["web", "desktop"],
   picker: "browser",
   capabilities,
   defaultSettings: { voice: MODELS.kokoro.defaultVoice },

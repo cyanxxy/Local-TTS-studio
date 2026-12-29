@@ -12,14 +12,12 @@ import {
 
 const LANGUAGE_SETTINGS = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "Female", language: "ko" },
   supertonic3: { voice: "M1", language: "ja" },
   qwen3: { language: "English" },
 } as unknown as Parameters<typeof engineSpeechLanguage>[1];
 
 describe("engineSpeechLanguage", () => {
   it("reads each engine's language from its own settings", () => {
-    expect(engineSpeechLanguage("supertonic", LANGUAGE_SETTINGS)).toBe("ko");
     expect(engineSpeechLanguage("supertonic3", LANGUAGE_SETTINGS)).toBe("ja");
     expect(engineSpeechLanguage("qwen3", LANGUAGE_SETTINGS)).toBe("en");
     expect(engineSpeechLanguage("audio8", LANGUAGE_SETTINGS)).toBeUndefined();

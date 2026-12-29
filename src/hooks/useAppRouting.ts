@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  getCanonicalPagePath,
-  getInitialPage,
   getPagePath,
   getPageFromPath,
   PAGE_TABS,
@@ -24,16 +22,9 @@ interface UseAppRoutingReturn {
  * holds while it is still on screen.
  */
 export function useAppRouting(
-  showDesktopTabs: boolean,
-  routeBasePath = "",
   onHistoryLeave?: (from: AppPage, to: AppPage) => void,
 ): UseAppRoutingReturn {
-  const availableTabs = useMemo(
-    () => (showDesktopTabs ? PAGE_TABS : PAGE_TABS.filter((tab) => tab.key === "studio" || tab.key === "reader")),
-    [showDesktopTabs],
-  );
-  const [activePage, setActivePage] = useState<AppPage>(() => getInitialPage(showDesktopTabs, routeBasePath));
-  // Read by the popstate listener, which is attached once per route base.
+  const [activePage, setActivePage] = useState(() => getPageFromPath(window.location.pathname));
   const activePageRef = useRef(activePage);
   const onHistoryLeaveRef = useRef(onHistoryLeave);
   useEffect(() => {
@@ -43,11 +34,9 @@ export function useAppRouting(
 
   useEffect(() => {
     const syncFromPath = (event?: PopStateEvent) => {
-      const nextPage = getPageFromPath(window.location.pathname, showDesktopTabs, routeBasePath);
-      const canonicalPath = getCanonicalPagePath(window.location.pathname, showDesktopTabs, routeBasePath);
-      const normalizedPath = window.location.pathname.toLowerCase().replace(/\/+$/, "") || "/";
-
-      if (normalizedPath !== canonicalPath) {
+      const nextPage = getPageFromPath(window.location.pathname);
+      const canonicalPath = getPagePath(nextPage);
+      if (window.location.pathname !== canonicalPath) {
         window.history.replaceState(
           null,
           "",
@@ -64,24 +53,20 @@ export function useAppRouting(
     syncFromPath();
     window.addEventListener("popstate", syncFromPath);
     return () => window.removeEventListener("popstate", syncFromPath);
-  }, [routeBasePath, showDesktopTabs]);
+  }, []);
 
   const navigateToPage = useCallback((page: AppPage) => {
-    const nextPath = getCanonicalPagePath(getPagePath(page, routeBasePath), showDesktopTabs, routeBasePath);
-    const nextPage = getPageFromPath(nextPath, showDesktopTabs, routeBasePath);
-    const currentPath = window.location.pathname.toLowerCase().replace(/\/+$/, "") || "/";
-    activePageRef.current = nextPage;
-    if (currentPath === nextPath) {
-      setActivePage(nextPage);
-      return;
+    const nextPath = getPagePath(page);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, "", `${nextPath}${window.location.search}${window.location.hash}`);
     }
-    window.history.pushState(null, "", `${nextPath}${window.location.search}${window.location.hash}`);
-    setActivePage(nextPage);
-  }, [routeBasePath, showDesktopTabs]);
+    activePageRef.current = page;
+    setActivePage(page);
+  }, []);
 
   return {
     activePage,
-    availableTabs,
+    availableTabs: PAGE_TABS,
     isReaderPage: activePage === "reader",
     isStudioPage: activePage === "studio",
     navigateToPage,

@@ -10,7 +10,6 @@ describe("AppSettingsDialog", () => {
     render(
       <AppSettingsDialog
         open
-        desktopModelsAvailable={false}
         preferences={DEFAULT_APP_PREFERENCES}
         onChange={vi.fn()}
         onReset={vi.fn()}
@@ -30,7 +29,6 @@ describe("AppSettingsDialog", () => {
     render(
       <AppSettingsDialog
         open
-        desktopModelsAvailable
         preferences={DEFAULT_APP_PREFERENCES}
         onChange={onChange}
         onReset={vi.fn()}
@@ -63,7 +61,6 @@ describe("AppSettingsDialog", () => {
     render(
       <AppSettingsDialog
         open={false}
-        desktopModelsAvailable
         preferences={DEFAULT_APP_PREFERENCES}
         onChange={vi.fn()}
         onReset={vi.fn()}
@@ -77,7 +74,6 @@ describe("AppSettingsDialog", () => {
     render(
       <AppSettingsDialog
         open
-        desktopModelsAvailable
         preferences={DEFAULT_APP_PREFERENCES}
         onChange={vi.fn()}
         onReset={vi.fn()}
@@ -105,7 +101,6 @@ describe("AppSettingsDialog", () => {
     );
 
     const props = {
-      desktopModelsAvailable: true,
       preferences: DEFAULT_APP_PREFERENCES,
       onChange: vi.fn(),
       onReset: vi.fn(),
@@ -145,7 +140,6 @@ describe("AppSettingsDialog", () => {
           </ViewportPopover>
           <AppSettingsDialog
             open={settingsOpen}
-            desktopModelsAvailable={false}
             preferences={DEFAULT_APP_PREFERENCES}
             onChange={vi.fn()}
             onReset={vi.fn()}
@@ -181,7 +175,7 @@ describe("AppSettingsDialog", () => {
 
   it("fits the dynamic viewport so mobile browser chrome cannot cut it off", () => {
     render(
-      <AppSettingsDialog open desktopModelsAvailable={false} preferences={DEFAULT_APP_PREFERENCES} onChange={vi.fn()} onReset={vi.fn()} onClose={vi.fn()} />,
+      <AppSettingsDialog open preferences={DEFAULT_APP_PREFERENCES} onChange={vi.fn()} onReset={vi.fn()} onClose={vi.fn()} />,
     );
     expect(screen.getByRole("dialog")).toHaveClass("max-h-[min(46rem,calc(100dvh-2rem))]");
   });

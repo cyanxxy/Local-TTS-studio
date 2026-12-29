@@ -7,7 +7,7 @@ import {
   SUPERTONIC3_MODEL_REVISION,
   SUPERTONIC3_VOICES,
 } from "../constants";
-import { chunkForSupertonicDetailed } from "../lib/chunking";
+import { chunkSupertonic3Text } from "../models/supertonic3";
 import { SUPERTONIC3_CACHE_NAME } from "../lib/supertonic3Cache";
 import { resolveSentenceSpeed, tuneChunkText } from "../lib/textTuning";
 import { TRANSFORMERS_ONNX_WASM_ASSETS } from "../lib/onnxWasmAssets";
@@ -323,11 +323,7 @@ async function generate(message: GenerateMessage, ticket: GenerationTicket): Pro
     : "en";
   const style = await loadStyle(message.voice);
   if (!ticket.isCurrent()) return;
-  const chunks = chunkForSupertonicDetailed(message.text, {
-    minCharacters: 30,
-    maxCharacters: language === "ko" || language === "ja" ? 120 : 280,
-    runtime: { backend, quality: message.quality },
-  });
+  const chunks = chunkSupertonic3Text(message.text, language, { backend, quality: message.quality });
   const pronunciationRules = message.pronunciationRules ?? [];
   const emphasisStrength = message.emphasisStrength ?? 0;
   const variance = message.sentenceSpeedVariance ?? 0;

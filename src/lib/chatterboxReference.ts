@@ -8,9 +8,6 @@ export const CHATTERBOX_SAMPLE_RATE = 24_000;
 export const CHATTERBOX_REFERENCE_MIN_SECONDS = 3;
 /** The speech encoder ignores audio past 10 s (prompt tokens and features stop growing). */
 export const CHATTERBOX_REFERENCE_MAX_SECONDS = 10;
-/** Upstream recommends 5-10 s of clean speech. */
-export const CHATTERBOX_REFERENCE_RECOMMENDED_SECONDS = { min: 5, max: 10 } as const;
-
 const MIN_INPUT_SAMPLE_RATE = 8_000;
 const MAX_INPUT_SAMPLE_RATE = 192_000;
 const MAX_INPUT_SECONDS = 600;

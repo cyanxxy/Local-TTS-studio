@@ -1,50 +1,7 @@
 import { useMemo } from "react";
 import { getVoiceLibraryStore, type VoiceLibraryStore } from "../lib/voiceLibrary/store";
-import type { NewVoice, VoiceKind, VoicePatch, VoiceRecord } from "../lib/voiceLibrary/types";
+import type { NewVoice, VoicePatch, VoiceRecord } from "../lib/voiceLibrary/types";
 import { useStoreSnapshot } from "./useStoreSnapshot";
-
-export interface VoiceLibraryFilter {
-  /** Case-insensitive match on name, description, tags and transcript. */
-  query?: string;
-  kind?: VoiceKind;
-  /** Voices that carry every listed tag (case-insensitive). */
-  tags?: readonly string[];
-  /** Presets for this engine, plus cloned/designed voices it can render. */
-  engineId?: string;
-  favoritesOnly?: boolean;
-}
-
-function engineCanRender(record: VoiceRecord, engineId: string): boolean {
-  if (record.kind === "preset") return record.preset.engineId === engineId;
-  if (record.kind === "designed") return engineId === "qwen3";
-  return (engineId === "qwen3" && record.targets.includes("qwen3-base"))
-    || (engineId === "neutts" && record.targets.includes("neutts"))
-    || (engineId === "chatterbox" && record.targets.includes("chatterbox"));
-}
-
-/** Filter and order voices for a picker: favorites first, then most recent. */
-export function filterVoices(records: readonly VoiceRecord[], filter: VoiceLibraryFilter = {}): VoiceRecord[] {
-  const query = filter.query?.trim().toLocaleLowerCase() ?? "";
-  const tags = (filter.tags ?? []).map((tag) => tag.toLocaleLowerCase());
-  return records
-    .filter((record) => {
-      if (filter.kind && record.kind !== filter.kind) return false;
-      if (filter.favoritesOnly && !record.favorite) return false;
-      if (filter.engineId && !engineCanRender(record, filter.engineId)) return false;
-      const recordTags = record.tags.map((tag) => tag.toLocaleLowerCase());
-      if (!tags.every((tag) => recordTags.includes(tag))) return false;
-      if (!query) return true;
-      const haystack = [
-        record.name,
-        record.description,
-        ...record.tags,
-        record.kind === "cloned" ? record.transcript : "",
-        record.kind === "designed" ? record.design.description : "",
-      ].join("\n").toLocaleLowerCase();
-      return haystack.includes(query);
-    })
-    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.updatedAt - a.updatedAt);
-}
 
 export interface UseVoiceLibraryReturn {
   voices: VoiceRecord[];

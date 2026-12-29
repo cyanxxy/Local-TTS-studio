@@ -17,7 +17,6 @@ function renderHeader(overrides: Partial<Parameters<typeof AppHeader>[0]> = {}) 
     onOpenSettings: vi.fn(),
     tabs: TABS,
     activePage: "studio" as AppPage,
-    routeBasePath: "/desktop",
     onNavigate: vi.fn(),
     ...overrides,
   };

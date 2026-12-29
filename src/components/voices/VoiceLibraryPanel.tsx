@@ -11,7 +11,7 @@ import {
   type CatalogVoice,
   type RuntimeVoiceMap,
 } from "../../lib/voiceLibrary/catalog";
-import { isSurfaceEngine } from "../../lib/voiceLibrary/presetRequest";
+import { isSurfaceEngine } from "../../models/registry";
 import { defaultVoiceDesignPreviewText } from "../../lib/voiceDesignPreviews";
 import { loadBuiltinFavorites, saveBuiltinFavorites } from "../../lib/voiceLibrary/builtinFavorites";
 import type { VoicePresetSettings } from "../../lib/voiceLibrary/types";
@@ -35,6 +35,7 @@ const SCOPES: ReadonlyArray<{ value: Scope; label: string }> = [
 export interface VoiceLibraryPanelProps {
   library: UseVoiceLibraryReturn;
   runtimeVoices: RuntimeVoiceMap;
+  canPreview?: (id: string) => boolean;
   synthesize: PresetSynthesize;
   renderKey?: (voice: CatalogVoice) => Promise<string>;
   apply: (voice: CatalogVoice, surface: ApplySurface) => Promise<ApplyResult>;
@@ -52,7 +53,7 @@ function previewTextFor(voice: CatalogVoice): string {
  * in one searchable list, with preview, favorites, presets, one-click use in
  * Studio or the Reader, and portable import and export.
  */
-export function VoiceLibraryPanel({ library, runtimeVoices, synthesize, renderKey, apply, createAudio, saveFile = downloadBlob }: VoiceLibraryPanelProps) {
+export function VoiceLibraryPanel({ library, runtimeVoices, canPreview = isSurfaceEngine, synthesize, renderKey, apply, createAudio, saveFile = downloadBlob }: VoiceLibraryPanelProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>("all");
   const [engineId, setEngineId] = useState("");
@@ -262,7 +263,7 @@ export function VoiceLibraryPanel({ library, runtimeVoices, synthesize, renderKe
               key={voice.key}
               voice={voice}
               preview={preview.state?.key === voice.key ? preview.state : null}
-              canPreview={isSurfaceEngine(voice.engineId)}
+              canPreview={canPreview(voice.engineId)}
               onPreview={previewVoice}
               onStopPreview={preview.stop}
               onToggleFavorite={(item) => void toggleFavorite(item)}

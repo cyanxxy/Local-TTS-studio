@@ -116,7 +116,7 @@ describe("useStudioHistory", () => {
   it("drops a pending reuse whose engine never became active", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const { harness, result, rerender } = setup({ engineId: "supertonic" });
+      const { harness, result, rerender } = setup({ engineId: "kitten" });
       await waitFor(() => expect(result.current.history.loading).toBe(false));
       const saved = await result.current.history.saveGeneration({
         text: "Kokoro script.", engineId: "kokoro", voice: { engineId: "kokoro", voiceId: "bm_george", settings: {} }, chunks: [pcmChunk(100)],
@@ -186,6 +186,23 @@ describe("useStudioHistory", () => {
     expect(harness.calls.changeModel).not.toHaveBeenCalled();
   });
 
+  it("keeps a legacy Supertonic 2 recording playable but refuses to apply its settings", async () => {
+    const { harness, result } = setup();
+    await waitFor(() => expect(result.current.history.loading).toBe(false));
+    const saved = await result.current.history.saveGeneration({
+      text: "Old script.",
+      engineId: "supertonic",
+      voice: { engineId: "supertonic", voiceId: "Female", settings: { language: "en", speed: 1.3 } },
+      chunks: [pcmChunk(100)],
+    });
+    await act(async () => { await result.current.studio.reuse(saved.id); });
+    expect(result.current.studio.error).toMatch(/Supertonic 2/);
+    expect(harness.calls.changeModel).not.toHaveBeenCalled();
+    expect(harness.calls.changeText).not.toHaveBeenCalled();
+    expect(harness.calls.onSpeedChange).not.toHaveBeenCalled();
+    expect(await result.current.history.loadAudio(saved.id)).toHaveLength(1);
+  });
+
   it("explains when the saved desktop engine is not available on this device", async () => {
     const { harness, result } = setup();
     await waitFor(() => expect(result.current.history.loading).toBe(false));
@@ -204,7 +221,7 @@ describe("useStudioHistory", () => {
   });
 
   it("switches a browser engine, then applies the saved settings", async () => {
-    const { harness, result, rerender } = setup({ engineId: "supertonic" });
+    const { harness, result, rerender } = setup({ engineId: "kitten" });
     await waitFor(() => expect(result.current.history.loading).toBe(false));
     const saved = await result.current.history.saveGeneration({
       text: "Kokoro script.",

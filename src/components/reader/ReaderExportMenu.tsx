@@ -50,7 +50,8 @@ export const ReaderExportMenu = memo(function ReaderExportMenu({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const { state, planFor, start, cancel, dismiss } = audiobook;
-  const running = state.status === "running";
+  const saving = state.status === "saving";
+  const running = state.status === "running" || saving;
 
   const scope: AudiobookScope = scopeChoice === "chapter" && chapterId
     ? { kind: "chapter", chapterId }
@@ -127,7 +128,7 @@ export const ReaderExportMenu = memo(function ReaderExportMenu({
                 </p>
               </div>
             )}
-            {running && !progress && (
+            {running && !saving && !progress && (
               <p role="status" className="text-xs text-text-secondary">Starting…</p>
             )}
 
@@ -149,7 +150,9 @@ export const ReaderExportMenu = memo(function ReaderExportMenu({
             )}
 
             <div className="flex items-center justify-end gap-2">
-              {running ? (
+              {saving ? (
+                <p role="status" className="text-xs text-text-secondary">Saving audiobook…</p>
+              ) : running ? (
                 <button
                   type="button"
                   onClick={cancel}

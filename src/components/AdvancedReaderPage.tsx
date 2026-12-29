@@ -8,9 +8,10 @@ import {
   type ReactNode,
 } from "react";
 import { Check, Maximize2, Minimize2, Pencil } from "lucide-react";
-import { MIN_TEXT_LENGTH } from "../constants";
+import { INITIAL_MODEL_STATE, MIN_TEXT_LENGTH } from "../constants";
 import type { AudioSegment } from "../hooks/useAudioPlayer";
-import { chunkTextForModelDetailed } from "../lib/chunking";
+import { chunkSupertonic3Text } from "../models/supertonic3";
+import { chunkAudio8Text } from "../models/audio8";
 import type { PlaybackClock } from "../lib/playbackClock";
 import { browserEnginePreviewChunks, browserEngineVoiceLabel, getEngine } from "../models/registry";
 import { buildQwen3RequestPlan } from "../lib/qwenChunking";
@@ -68,10 +69,9 @@ interface AdvancedReaderPageProps {
   onTextChange: (text: string) => void;
   onEditStart?: () => void;
   onEditEnd?: () => void;
-  /** Desktop-only document import (PDF/DOCX/images via LiteParse); absent on web builds. */
+  /** Open the Electron document picker. */
   onImportDocument?: () => void;
   isImportingDocument?: boolean;
-  onImportFile?: (file: File) => Promise<void> | void;
   onImportUrl?: (url: string) => Promise<void> | void;
   documents?: ReaderDocumentRecord[];
   activeDocument?: ReaderDocumentRecord | null;
@@ -115,9 +115,8 @@ interface AdvancedReaderPageProps {
   growingSegmentId?: string | null;
   desktopVoiceLabel?: string;
   desktopModelSettings?: ReactNode;
-  kokoroState: ModelState;
-  supertonicState: ModelState;
-  /** The load state of the other browser engines (Kitten, Paradee, Piper). */
+  supertonic3Language: string;
+  runtimeBackend: ModelState["backend"];
   modelStates?: Partial<Record<ModelType, ModelState>>;
   visibleModels?: readonly ModelType[];
   unavailableModels?: Partial<Record<ModelType, string>>;
@@ -184,7 +183,6 @@ export function AdvancedReaderPage({
   onEditEnd,
   onImportDocument,
   isImportingDocument = false,
-  onImportFile,
   onImportUrl,
   documents = [],
   activeDocument = null,
@@ -218,9 +216,9 @@ export function AdvancedReaderPage({
   growingSegmentId = null,
   desktopVoiceLabel,
   desktopModelSettings,
-  kokoroState,
-  supertonicState,
   modelStates,
+  supertonic3Language,
+  runtimeBackend,
   visibleModels,
   unavailableModels,
   kokoroVoices,
@@ -272,8 +270,7 @@ export function AdvancedReaderPage({
 
   /* ── Runtime labels ───────────────────────────────────────── */
   const selectedDesktopModel = desktopModelOptions.find((option) => option.selected);
-  const browserModelState: ModelState = modelStates?.[activeModel]
-    ?? (activeModel === "supertonic" ? supertonicState : kokoroState);
+  const browserModelState: ModelState = modelStates?.[activeModel] ?? INITIAL_MODEL_STATE;
   const hasDesktopModel = selectedDesktopModel !== undefined;
   // A fresh object per render would defeat the memoised voice menu.
   const activeModelState = useMemo(
@@ -331,17 +328,15 @@ export function AdvancedReaderPage({
   const { release: releaseFollow, scrollAfterSectionChange, scrollToLocalOffset } = autoFollow;
 
   /* ── Text and playback position ───────────────────────────── */
-  const runtimeBackend = browserModelState.backend;
-  const previewChunks = useMemo(
-    () => selectedDesktopModel?.key === "qwen3"
-      // The exact unit list the runtime maps streamed chunks onto, in every
-      // mode: the bridge splits voice clone requests into units too.
-      ? buildQwen3RequestPlan(text).units
-      : selectedDesktopModel?.key === "supertonic3"
-      ? chunkTextForModelDetailed(text, "supertonic", { runtime: { backend: runtimeBackend, quality } })
-      : browserEnginePreviewChunks(activeModel, text, { backend: runtimeBackend, quality }),
-    [activeModel, quality, runtimeBackend, selectedDesktopModel?.key, text],
-  );
+  const previewChunks = useMemo(() => {
+    const runtime = { backend: runtimeBackend, quality };
+    switch (selectedDesktopModel?.key) {
+      case "qwen3": return buildQwen3RequestPlan(text).units;
+      case "audio8": return chunkAudio8Text(text);
+      case "supertonic3": return chunkSupertonic3Text(text, supertonic3Language, runtime);
+      default: return browserEnginePreviewChunks(activeModel, text, runtime);
+    }
+  }, [activeModel, quality, runtimeBackend, selectedDesktopModel?.key, supertonic3Language, text]);
   const textBlocks = useMemo(() => splitTextBlocks(text), [text]);
 
   const activeSegmentIndex = segments.findIndex((segment) => segment.id === activeSegmentId);
@@ -681,8 +676,6 @@ export function AdvancedReaderPage({
             desktopModelOptions={desktopModelOptions}
             selectedDesktopModel={selectedDesktopModel}
             desktopModelSettings={desktopModelSettings}
-            kokoroState={kokoroState}
-            supertonicState={supertonicState}
             modelStates={modelStates}
             browserModelState={browserModelState}
             visibleModels={visibleModels}
@@ -721,10 +714,9 @@ export function AdvancedReaderPage({
         >
           {editing ? <Check size={16} /> : <Pencil size={15} />}
         </button>
-        {(onImportDocument || onImportFile || onImportUrl) && (
+        {(onImportDocument || onImportUrl) && (
           <ReaderImportMenu
             onImportDocument={onImportDocument}
-            onImportFile={onImportFile}
             onImportUrl={onImportUrl}
             isImportingDocument={isImportingDocument}
             onArticleImported={openLibrary}

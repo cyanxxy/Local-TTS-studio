@@ -6,8 +6,6 @@ import { useDocumentImport } from "./useDocumentImport";
 const readerImport = vi.hoisted(() => ({
   parseEpubDocument: vi.fn((_bytes: Uint8Array, fileName: string) => ({ title: fileName, text: "EPUB body text." })),
   parseMarkdownReaderDocument: vi.fn((text: string, fileName: string) => ({ title: fileName, text })),
-  importReaderFile: vi.fn(async (file: File) => ({ title: file.name, text: "File text." })),
-  fetchRemoteDocument: vi.fn(async (url: string) => ({ requestedUrl: url, finalUrl: url, contentType: "text/html", html: "<p>Hi</p>" })),
   parseHtmlReaderDocument: vi.fn((payload: { finalUrl: string }) => ({ title: payload.finalUrl, text: "Article text." })),
 }));
 
@@ -42,7 +40,9 @@ describe("useDocumentImport", () => {
   });
 
   it("offers the desktop dialog only with a documents bridge", () => {
-    expect(setup().result.current.importDocument).toBeUndefined();
+    const { result } = setup();
+    expect(result.current.importDocument).toBeUndefined();
+    expect(result.current.importReaderUrl).toBeUndefined();
     expect(setup({ documentsBridge: bridge({ canceled: true }) }).result.current.importDocument).toBeTypeOf("function");
   });
 
@@ -120,67 +120,46 @@ describe("useDocumentImport", () => {
     expect(result.current.isImportingDocument).toBe(false);
   });
 
-  it("imports a dropped file and reports its failure", async () => {
-    const { props, result } = setup();
-    await act(() => result.current.importReaderFile(new File(["x"], "book.txt")));
-    expect(props.createReaderDocument).toHaveBeenCalledWith({ title: "book.txt", text: "File text." });
-
-    readerImport.importReaderFile.mockRejectedValueOnce(new Error("Unsupported file"));
-    await act(() => result.current.importReaderFile(new File(["x"], "book.bin")));
-    expect(props.setImportError).toHaveBeenLastCalledWith("Unsupported file");
-  });
-
   it("runs one import at a time", async () => {
-    let finishFile: () => void = () => undefined;
-    readerImport.importReaderFile.mockReturnValueOnce(new Promise((resolve) => {
-      finishFile = () => resolve({ title: "slow", text: "Slow file." });
+    const documentsBridge = bridge({ canceled: true });
+    let finishFile: (result: DocumentImportResult) => void = () => undefined;
+    vi.mocked(documentsBridge.importDocument).mockReturnValueOnce(new Promise((resolve) => {
+      finishFile = resolve;
     }));
-    const { props, result } = setup();
+    const { props, result } = setup({ documentsBridge });
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = result.current.importReaderFile(new File(["x"], "slow.txt"));
+      pending = result.current.importDocument!();
     });
 
-    await act(() => result.current.importReaderFile(new File(["x"], "second.txt")));
-    await expect(result.current.importReaderUrl("https://example.com")).rejects.toThrow(
+    await act(() => result.current.importDocument!());
+    expect(documentsBridge.importDocument).toHaveBeenCalledOnce();
+    await expect(result.current.importReaderUrl!("https://example.com")).rejects.toThrow(
       "Another document import is still running.",
     );
     await act(async () => {
-      finishFile();
+      finishFile({ canceled: false, fileName: "slow.txt", text: "Slow file." });
       await pending;
     });
     expect(props.createReaderDocument).toHaveBeenCalledTimes(1);
   });
 
-  it("imports URLs through the desktop bridge, or fetches them on the web", async () => {
+  it("imports URLs through the desktop bridge", async () => {
     const documentsBridge = bridge({ canceled: true });
     const desktop = setup({ documentsBridge });
-    await act(() => desktop.result.current.importReaderUrl("https://example.com/a"));
+    await act(() => desktop.result.current.importReaderUrl!("https://example.com/a"));
     expect(documentsBridge.importUrl).toHaveBeenCalledWith("https://example.com/a");
-    expect(readerImport.fetchRemoteDocument).not.toHaveBeenCalled();
     expect(desktop.props.createReaderDocument).toHaveBeenCalledWith({ title: "https://example.com/a", text: "Article text." });
-
-    const web = setup();
-    await act(() => web.result.current.importReaderUrl("https://example.com/b"));
-    expect(readerImport.fetchRemoteDocument).toHaveBeenCalledWith("https://example.com/b");
   });
 
   it("rejects URL failures for the Reader popover instead of the banner", async () => {
-    const web = setup();
-    readerImport.fetchRemoteDocument.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    await act(async () => {
-      await expect(web.result.current.importReaderUrl("https://blocked.example")).rejects.toThrow(
-        "This site blocks direct browser imports.",
-      );
-    });
-    expect(web.props.setImportError).not.toHaveBeenCalledWith(expect.stringContaining("blocks"));
-    expect(web.result.current.isImportingDocument).toBe(false);
-
     const documentsBridge = bridge({ canceled: true });
     vi.mocked(documentsBridge.importUrl).mockRejectedValueOnce(new Error("Failed to fetch"));
     const desktop = setup({ documentsBridge });
     await act(async () => {
-      await expect(desktop.result.current.importReaderUrl("https://down.example")).rejects.toThrow("Failed to fetch");
+      await expect(desktop.result.current.importReaderUrl!("https://down.example")).rejects.toThrow("Failed to fetch");
     });
+    expect(desktop.props.setImportError).toHaveBeenCalledExactlyOnceWith(null);
+    expect(desktop.result.current.isImportingDocument).toBe(false);
   });
 });

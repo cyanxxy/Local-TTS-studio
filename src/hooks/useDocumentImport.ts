@@ -8,7 +8,6 @@ import { unwrapHardLineBreaks, type ReaderDocumentInput } from "../lib/readerDoc
 const loadReaderImport = () => import("../lib/readerImport");
 
 interface UseDocumentImportOptions {
-  /** The desktop import bridge; web builds have none. */
   documentsBridge: DocumentsBridge | undefined;
   /** Imports become Reader documents on the Reader and the Studio script elsewhere. */
   isReaderPage: boolean;
@@ -23,16 +22,15 @@ export interface UseDocumentImportReturn {
   isImportingDocument: boolean;
   /** Opens the desktop import dialog; undefined on builds without the bridge. */
   importDocument: (() => Promise<void>) | undefined;
-  importReaderFile: (file: File) => Promise<void>;
   /** Rejects with a readable message: the Reader's URL popover owns the failure. */
-  importReaderUrl: (url: string) => Promise<void>;
+  importReaderUrl?: (url: string) => Promise<void>;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Imports files, desktop documents and article URLs. One import runs at a time. */
+/** Electron owns the file picker and URL requests. Only one import runs at a time. */
 export function useDocumentImport({
   documentsBridge,
   isReaderPage,
@@ -103,37 +101,17 @@ export function useDocumentImport({
     }
   }, [beginImport, createReaderDocument, documentsBridge, endImport, isReaderPage, setImportError]);
 
-  const importReaderFile = useCallback(async (file: File) => {
-    if (importInFlightRef.current) return;
-    beginImport();
-    try {
-      const { importReaderFile: parseReaderFile } = await loadReaderImport();
-      await createReaderDocument(await parseReaderFile(file));
-    } catch (error) {
-      setImportError(errorMessage(error));
-    } finally {
-      endImport();
-    }
-  }, [beginImport, createReaderDocument, endImport, setImportError]);
-
   const importReaderUrl = useCallback(async (url: string) => {
+    if (!documentsBridge) return;
     if (importInFlightRef.current) throw new Error("Another document import is still running.");
     beginImport();
     try {
-      const { fetchRemoteDocument, parseHtmlReaderDocument } = await loadReaderImport();
-      const payload = documentsBridge?.importUrl
-        ? await documentsBridge.importUrl(url)
-        : await fetchRemoteDocument(url);
+      // Let the Reader popover display any failure without a duplicate global banner.
+      const [payload, { parseHtmlReaderDocument }] = await Promise.all([
+        documentsBridge.importUrl(url),
+        loadReaderImport(),
+      ]);
       await createReaderDocument(parseHtmlReaderDocument(payload));
-    } catch (error) {
-      let message = errorMessage(error);
-      if (!documentsBridge && /failed to fetch|networkerror|load failed/i.test(message)) {
-        message = "This site blocks direct browser imports. Use the desktop app for cross-origin article URLs.";
-      }
-      // AdvancedReaderPage owns URL-import failures while its popover remains
-      // open. Storing the same rejection here also renders the global banner,
-      // duplicating the message and leaving it behind after the popover closes.
-      throw new Error(message, { cause: error });
     } finally {
       endImport();
     }
@@ -142,7 +120,6 @@ export function useDocumentImport({
   return {
     isImportingDocument,
     importDocument: documentsBridge ? importDesktopDocument : undefined,
-    importReaderFile,
-    importReaderUrl,
+    importReaderUrl: documentsBridge ? importReaderUrl : undefined,
   };
 }

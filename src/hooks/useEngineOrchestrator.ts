@@ -1,10 +1,6 @@
+import { useModelLoader } from "./useModelLoader";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQwen3Runtime } from "../contexts/Qwen3RuntimeContext";
-import {
-  getDefaultSupportedModel,
-  isModelSupportedInBrowser,
-  type LocalBrowserSupport,
-} from "../lib/browserSupport";
 import type { InitialAppState } from "../lib/appState";
 import type { Audio8Settings } from "../models/audio8";
 import type { ChatterboxSettings } from "../models/chatterbox";
@@ -12,6 +8,8 @@ import type { Supertonic3Settings } from "../models/supertonic3";
 import {
   browserEngineWorkerFields,
   isBrowserEngineId,
+  WORKER_ENGINE_IDS,
+  type WorkerEngineId,
   type BrowserEngineId,
   type DesktopInlineEngineId,
   type SurfaceEngineId,
@@ -35,7 +33,6 @@ export type Surface = "studio" | "reader";
 /** The voice and language each engine Studio owns renders with. */
 export interface OrchestratedEngineSettings {
   kokoro: { voice: string };
-  supertonic: { voice: string; language: string };
   kitten: { voice: string };
   paradee: { voice: string };
   piper: { voice: string };
@@ -47,13 +44,9 @@ export interface OrchestratedEngineSettings {
 interface Options {
   /** The surface on screen, or null on a page that synthesizes nothing (setup pages). */
   surface: Surface | null;
-  /** Desktop runtimes (Audio8, Qwen3 inline) are compiled in and the preload bridge is live. */
-  desktopRuntimesAvailable: boolean;
-  /** The desktop entry injects the Supertonic 3 worker; the web bundle never has it. */
-  createSupertonic3Worker?: () => Worker;
-  /** The entry point opted into desktop runtimes, with or without a live bridge. */
-  enableDesktopRuntimes: boolean;
-  browserSupport: LocalBrowserSupport;
+  /** The native Audio8 bridge is present. */
+  audio8Available: boolean;
+  supportedModels: readonly BrowserEngineId[];
   debugProfiling: boolean;
   initialState: Pick<InitialAppState, "model" | "desktopModels">;
   /** What the visible surface generation speaks, as written. */
@@ -94,7 +87,7 @@ export interface UseEngineOrchestratorReturn {
   spokenText: string;
   audio8: Audio8Runtime;
   browser: Omit<UseBrowserEngineRuntimesReturn, "runtimes">;
-  desktopEngineAvailability: Readonly<Record<DesktopInlineEngineId, boolean>>;
+  isEngineAvailable: (id: SurfaceEngineId) => boolean;
   /** What every engine a surface can select reads right now, keyed by engine. */
   surfaceEngineSettings: SurfaceEngineSettings;
   desktopModelOptions: Readonly<Record<Surface, DesktopModelOption[]>>;
@@ -131,10 +124,8 @@ export interface UseEngineOrchestratorReturn {
  */
 export function useEngineOrchestrator({
   surface,
-  desktopRuntimesAvailable,
-  createSupertonic3Worker,
-  enableDesktopRuntimes,
-  browserSupport,
+  audio8Available,
+  supportedModels,
   debugProfiling,
   initialState,
   text,
@@ -147,23 +138,23 @@ export function useEngineOrchestrator({
   onEngineChange,
 }: Options): UseEngineOrchestratorReturn {
   const qwen3Settings = useQwen3Runtime();
-  // The desktop entry owns this capability by supplying the worker factory.
-  // Do not also gate it on the preload bridge: Supertonic 3 runs entirely in
-  // the renderer worker, and a delayed/stale preload must not hide the model.
-  const supertonic3Available = enableDesktopRuntimes && typeof createSupertonic3Worker === "function";
   const desktopEngineAvailability = useMemo<Record<DesktopInlineEngineId, boolean>>(() => ({
-    audio8: desktopRuntimesAvailable,
-    supertonic3: supertonic3Available,
+    audio8: audio8Available,
+    supertonic3: true,
     qwen3: qwen3Settings.available,
-  }), [desktopRuntimesAvailable, qwen3Settings.available, supertonic3Available]);
+  }), [audio8Available, qwen3Settings.available]);
+
+  const isEngineAvailable = useCallback((id: SurfaceEngineId) => (
+    isBrowserEngineId(id) ? supportedModels.includes(id) : desktopEngineAvailability[id]
+  ), [desktopEngineAvailability, supportedModels]);
 
   // The browser model the user chose, kept even while it cannot run (WebGPU
   // missing, say) so it returns on a later launch. The model that actually
   // runs is derived from what the device supports now.
   const [chosenModel, setChosenModel] = useState<BrowserEngineId>(initialState.model);
-  const activeModel = isModelSupportedInBrowser(chosenModel, browserSupport)
+  const activeModel = isEngineAvailable(chosenModel)
     ? chosenModel
-    : getDefaultSupportedModel(browserSupport);
+    : supportedModels[0] ?? "kokoro";
   // The desktop engine each surface last chose, persisted across launches. A
   // surface uses it only while that engine is available and otherwise runs the
   // browser model, without forgetting the choice for when it returns.
@@ -171,7 +162,7 @@ export function useEngineOrchestrator({
     () => ({ ...initialState.desktopModels }),
   );
   const effectiveDesktopModel = (chosen: DesktopInlineEngineId | null) => (
-    chosen && desktopEngineAvailability[chosen] ? chosen : null
+    chosen && isEngineAvailable(chosen) ? chosen : null
   );
   const studioDesktopModel = effectiveDesktopModel(chosenDesktopModels.studio);
   const readerDesktopModel = effectiveDesktopModel(chosenDesktopModels.reader);
@@ -193,10 +184,9 @@ export function useEngineOrchestrator({
   const qwen3LiveSettings = useQwen3LiveSettings(qwen3Settings);
   const languageSettings = useMemo(() => ({
     kokoro: engineSettings.kokoro,
-    supertonic: engineSettings.supertonic,
     supertonic3: engineSettings.supertonic3,
     qwen3: qwen3LiveSettings,
-  }), [engineSettings.kokoro, engineSettings.supertonic, engineSettings.supertonic3, qwen3LiveSettings]);
+  }), [engineSettings.kokoro, engineSettings.supertonic3, qwen3LiveSettings]);
   const pipeline = useSpeechPipeline({
     text,
     choices: speech,
@@ -214,22 +204,19 @@ export function useEngineOrchestrator({
 
   const {
     kokoro: kokoroSettings,
-    supertonic: supertonicSettings,
     kitten: kittenSettings,
     paradee: paradeeSettings,
     piper: piperSettings,
     chatterbox: chatterboxSettings,
   } = engineSettings;
-  // Warms the Supertonic 2 worker, and downloads the Piper voice and the
-  // Kitten TTS 2 size (the voice id names it), the user will speak first.
+  // Warm the selected Piper voice and Kitten size on first use.
   const preferredBrowserVoices = useMemo(
-    () => ({ supertonic: supertonicSettings.voice, kitten: kittenSettings.voice, piper: piperSettings.voice }),
-    [kittenSettings.voice, piperSettings.voice, supertonicSettings.voice],
+    () => ({ kitten: kittenSettings.voice, piper: piperSettings.voice }),
+    [kittenSettings.voice, piperSettings.voice],
   );
   const savedBrowserVoices = useMemo(
     () => ({
       kokoro: kokoroSettings.voice,
-      supertonic: supertonicSettings.voice,
       kitten: kittenSettings.voice,
       paradee: paradeeSettings.voice,
       piper: piperSettings.voice,
@@ -241,7 +228,6 @@ export function useEngineOrchestrator({
       kokoroSettings.voice,
       paradeeSettings.voice,
       piperSettings.voice,
-      supertonicSettings.voice,
     ],
   );
   // What only the shared browser model's worker reads (Chatterbox's reference voice and sampling).
@@ -249,17 +235,24 @@ export function useEngineOrchestrator({
     () => browserEngineWorkerFields(activeModel, engineSettings[activeModel]),
     [activeModel, engineSettings],
   );
-  const browser = useBrowserEngineRuntimes({
-    activeModel,
-    // Pages that synthesize nothing leave the browser model running, as the
-    // Studio they usually return to expects.
-    active: browserSupport.isSupported && (visibleEngineId === null || isBrowserEngineId(visibleEngineId)),
-    // Studio and the Reader share the browser model, so a page switch keeps it
-    // loaded while the other surface still selects it.
-    retain: browserSupport.isSupported && selects(activeModel),
-    browserSupport,
+  // Supertonic 3 shares worker leases with the other renderer engines but
+  // keeps its per-surface selection, language, seed and synthesis queue.
+  const workerModel = visibleEngineId === "supertonic3" ? "supertonic3" : activeModel;
+  const workerModels = useMemo<readonly WorkerEngineId[]>(
+    () => [...supportedModels, "supertonic3"],
+    [supportedModels],
+  );
+  const loader = useModelLoader(workerModel, {
+    active: visibleEngineId === null || visibleEngineId === workerModel,
+    retainedModels: WORKER_ENGINE_IDS.filter(selects),
+    supportedModels: workerModels,
     preferredVoices: preferredBrowserVoices,
     debugProfiling,
+  });
+  const browser = useBrowserEngineRuntimes({
+    loader,
+    activeModel,
+    supportedModels,
     text: pipeline.spokenText,
     savedVoices: savedBrowserVoices,
     generationSettings: engineTuning,
@@ -269,18 +262,16 @@ export function useEngineOrchestrator({
     setShowPlayer,
   });
   const qwen3 = useQwen3LocalRuntime({
-    enabled: desktopRuntimesAvailable && qwen3Settings.available && visibleEngineId === "qwen3",
-    retain: desktopRuntimesAvailable && qwen3Settings.available && selects("qwen3"),
+    enabled: qwen3Settings.available && visibleEngineId === "qwen3",
+    retain: qwen3Settings.available && selects("qwen3"),
     text: pipeline.spokenText,
     allowLongText: visibleEngineId === "qwen3",
     player: pipeline.player,
     setShowPlayer,
   });
   const supertonic3 = useSupertonic3Runtime({
-    available: supertonic3Available,
     active: visibleEngineId === "supertonic3",
-    retain: selects("supertonic3"),
-    createWorker: createSupertonic3Worker,
+    loader,
     text: pipeline.spokenText,
     voice: engineSettings.supertonic3.voice,
     language: engineSettings.supertonic3.language,
@@ -345,8 +336,8 @@ export function useEngineOrchestrator({
 
   const { loadModel } = browser;
   const selectBrowserModel = useCallback((target: Surface, model: BrowserEngineId) => {
+    if (!isEngineAvailable(model)) return;
     if (target === "reader") beforeReaderAudioChange();
-    if (!isModelSupportedInBrowser(model, browserSupport)) return;
     if (model === activeModel && desktopModels[target] === null) return;
     retireAllAudio();
     setChosenDesktopModels((current) => ({ ...current, [target]: null }));
@@ -355,21 +346,22 @@ export function useEngineOrchestrator({
       loadModel(model);
     }
     onEngineChange();
-  }, [activeModel, beforeReaderAudioChange, browserSupport, desktopModels, loadModel, onEngineChange, retireAllAudio]);
+  }, [activeModel, beforeReaderAudioChange, isEngineAvailable, desktopModels, loadModel, onEngineChange, retireAllAudio]);
 
   const putBackBrowserModel = useCallback((model: BrowserEngineId) => {
     if (model === chosenModel) return;
     setChosenModel(model);
-    if (isModelSupportedInBrowser(model, browserSupport)) loadModel(model);
-  }, [browserSupport, chosenModel, loadModel]);
+    if (supportedModels.includes(model)) loadModel(model);
+  }, [supportedModels, chosenModel, loadModel]);
 
   const selectDesktopModel = useCallback((target: Surface, engine: DesktopInlineEngineId) => {
+    if (!isEngineAvailable(engine)) return;
     if (target === "reader") beforeReaderAudioChange();
     if (desktopModels[target] === engine) return;
     retireAllAudio();
     setChosenDesktopModels((current) => ({ ...current, [target]: engine }));
     onEngineChange();
-  }, [beforeReaderAudioChange, desktopModels, onEngineChange, retireAllAudio]);
+  }, [beforeReaderAudioChange, desktopModels, isEngineAvailable, onEngineChange, retireAllAudio]);
 
   const changeEngineInput = useCallback((engine: SurfaceEngineId, apply: () => void) => {
     if (engine === visibleEngineId) {
@@ -385,7 +377,6 @@ export function useEngineOrchestrator({
   const { voicesInUse } = browser;
   const surfaceEngineSettings = useMemo<SurfaceEngineSettings>(() => ({
     kokoro: { voice: voicesInUse.kokoro },
-    supertonic: { voice: voicesInUse.supertonic, language: supertonicSettings.language },
     kitten: { voice: voicesInUse.kitten },
     paradee: { voice: voicesInUse.paradee },
     piper: { voice: voicesInUse.piper },
@@ -393,7 +384,7 @@ export function useEngineOrchestrator({
     audio8: engineSettings.audio8,
     supertonic3: engineSettings.supertonic3,
     qwen3: qwen3LiveSettings,
-  }), [chatterboxSettings, engineSettings.audio8, engineSettings.supertonic3, qwen3LiveSettings, supertonicSettings.language, voicesInUse]);
+  }), [chatterboxSettings, engineSettings.audio8, engineSettings.supertonic3, qwen3LiveSettings, voicesInUse]);
 
   const desktopModelOptions = useMemo(() => {
     const optionsFor = (target: Surface) => describeDesktopModelOptions(
@@ -439,7 +430,7 @@ export function useEngineOrchestrator({
     spokenText: pipeline.spokenText,
     audio8,
     browser: browserExtras,
-    desktopEngineAvailability,
+    isEngineAvailable,
     surfaceEngineSettings,
     desktopModelOptions,
     retireAllAudio,

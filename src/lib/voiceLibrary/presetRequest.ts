@@ -1,6 +1,6 @@
 import type { LocalTtsQwen3Setup } from "../../electron";
 import type { Qwen3Profile } from "../../../electron/qwen3Profiles";
-import { ENGINES, engineSignatureParts, type SurfaceEngineId, type SurfaceEngineSettings } from "../../models/registry";
+import { ENGINES, engineSignatureParts, isSurfaceEngine, LEGACY_SUPERTONIC_MESSAGE, type SurfaceEngineId, type SurfaceEngineSettings } from "../../models/registry";
 import { qwen3ProfileSupportsInstruct } from "../../models/qwen3";
 import type { Qwen3SynthesisSettings, SynthesisRequest } from "../../shared/engineRuntime";
 import type { GenerationTuningSettings } from "../../types";
@@ -22,6 +22,7 @@ export interface LibraryVoiceAudio {
 }
 
 export interface PresetRequestContext {
+  isEngineAvailable?: (id: SurfaceEngineId) => boolean;
   /** Creator tuning (speed, pauses, lexicon) the request is rendered with. */
   tuning: GenerationTuningSettings;
   /** What each surface engine reads right now; the fallback for anything a preset leaves out. */
@@ -44,11 +45,6 @@ export class PresetRequestError extends Error {
     super(message);
     this.name = "PresetRequestError";
   }
-}
-
-export function isSurfaceEngine(engineId: string): engineId is SurfaceEngineId {
-  const engine = (ENGINES as Record<string, { picker: string | null } | undefined>)[engineId];
-  return engine !== undefined && engine.picker !== null;
 }
 
 type Qwen3Mode = Qwen3Profile["mode"];
@@ -131,9 +127,13 @@ export async function buildPresetRequest(
   preset: VoicePreset,
   context: PresetRequestContext,
 ): Promise<PresetRequest> {
+  if (preset.engineId === "supertonic") throw new PresetRequestError(LEGACY_SUPERTONIC_MESSAGE);
   if (!isSurfaceEngine(preset.engineId)) {
     const label = (ENGINES as Record<string, { label: string } | undefined>)[preset.engineId]?.label ?? preset.engineId;
     throw new PresetRequestError(`${label} renders on its own page, so it can't be previewed here.`);
+  }
+  if (context.isEngineAvailable && !context.isEngineAvailable(preset.engineId)) {
+    throw new PresetRequestError(ENGINES[preset.engineId].label + " is unavailable on this device.");
   }
   const { settings } = preset;
   const tuning: GenerationTuningSettings = {
@@ -148,11 +148,6 @@ export async function buildPresetRequest(
       return { engineId: "kokoro", request: { ...common, settings: { voice: preset.voiceId } } };
     case "audio8":
       return { engineId: "audio8", request: { ...common, settings: { voice: preset.voiceId } } };
-    case "supertonic":
-      return {
-        engineId: "supertonic",
-        request: { ...common, settings: { voice: preset.voiceId, language: settings.language ?? live.supertonic.language } },
-      };
     case "supertonic3":
       return {
         engineId: "supertonic3",

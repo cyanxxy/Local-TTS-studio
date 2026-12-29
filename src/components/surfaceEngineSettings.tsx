@@ -5,7 +5,6 @@ import { Audio8InlineSettings } from "./Audio8InlineSettings";
 import { ChatterboxInlineSettings } from "./ChatterboxInlineSettings";
 import { Qwen3InlineSettings } from "./Qwen3InlineSettings";
 import { Supertonic3InlineSettings } from "./Supertonic3InlineSettings";
-import { SupertonicLanguageSettings } from "./SupertonicLanguageSettings";
 
 /**
  * The settings control for the engine a surface runs, or undefined when the
@@ -57,13 +56,6 @@ export function renderSurfaceEngineSettings(
           />
         );
       }
-      return engines.activeModel === "supertonic"
-        ? (
-          <SupertonicLanguageSettings
-            language={engines.supertonicLanguage}
-            onChange={engines.changeSupertonicLanguage}
-          />
-        )
-        : undefined;
+      return undefined;
   }
 }

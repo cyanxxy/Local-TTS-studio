@@ -406,9 +406,31 @@ contextBridge.exposeInMainWorld("electron", {
   isElectron: true,
   platform: process.platform,
   arch: process.arch,
+  saveAudiobook: async (url: string, fileName: string) => {
+    const start = (_event: IpcRendererEvent, approvedUrl: unknown) => {
+      if (approvedUrl !== url) return;
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+    };
+    ipcRenderer.on("audiobook:start-download", start);
+    try {
+      return await ipcRenderer.invoke("audiobook:save", url);
+    } finally {
+      ipcRenderer.off("audiobook:start-download", start);
+    }
+  },
+  setAudioActive: (active: boolean) => ipcRenderer.send("app:audio-active", active),
+  subscribeReaderCheckpoint: (listener: (reason: "hidden" | "session-end") => void) => {
+    const wrapped = (_event: IpcRendererEvent, reason: unknown) => {
+      if (reason === "hidden" || reason === "session-end") listener(reason);
+    };
+    ipcRenderer.on("reader-library:checkpoint", wrapped);
+    return () => { ipcRenderer.off("reader-library:checkpoint", wrapped); };
+  },
   readerLibrary: {
     listDocuments: () => ipcRenderer.invoke("reader-library:list-documents"),
-    getDocument: (id: string) => ipcRenderer.invoke("reader-library:get-document", { id }),
     saveDocument: (document: unknown) => ipcRenderer.invoke("reader-library:save-document", { document }),
     saveProgress: (documentId: string, progress: unknown) => (
       ipcRenderer.invoke("reader-library:save-progress", { documentId, progress })

@@ -14,11 +14,11 @@ describe("appProtocol", () => {
     expect(getElectronAppUrl("/desktop/qwen3")).toBe("app://-/desktop/qwen3");
   });
 
-  it("falls back web route requests to index.html", () => {
-    expect(resolveElectronAppPath(DIST_DIR, "app://-/")).toBe(path.join(DIST_DIR, "index.html"));
-    expect(resolveElectronAppPath(DIST_DIR, "app://-/studio")).toBe(path.join(DIST_DIR, "index.html"));
-    expect(resolveElectronAppPath(DIST_DIR, "app://-/reader?profile=1")).toBe(path.join(DIST_DIR, "index.html"));
-    expect(resolveElectronAppPath(DIST_DIR, "app://-/neutts")).toBe(path.join(DIST_DIR, "index.html"));
+  it("serves the desktop shell for the root and unprefixed routes", () => {
+    expect(resolveElectronAppPath(DIST_DIR, "app://-/")).toBe(path.join(DIST_DIR, "desktop.html"));
+    expect(resolveElectronAppPath(DIST_DIR, "app://-/studio")).toBe(path.join(DIST_DIR, "desktop.html"));
+    expect(resolveElectronAppPath(DIST_DIR, "app://-/reader?profile=1")).toBe(path.join(DIST_DIR, "desktop.html"));
+    expect(resolveElectronAppPath(DIST_DIR, "app://-/neutts")).toBe(path.join(DIST_DIR, "desktop.html"));
   });
 
   it("falls back desktop route requests to desktop.html", () => {

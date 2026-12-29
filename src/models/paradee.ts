@@ -42,7 +42,6 @@ export const paradeeEngine = {
   label: "Paradee",
   params: PARADEE_PARAMS,
   runtime: "browser-worker",
-  targets: ["web", "desktop"],
   picker: "browser",
   wasmOnly: true,
   capabilities,

@@ -1,4 +1,4 @@
-import { Suspense, useMemo } from "react";
+import { Suspense } from "react";
 import { ENGINES } from "../models/registry";
 import { isSetupPage } from "../lib/appRouting";
 import { lazyWithRetry } from "../shared/lazyWithRetry";
@@ -10,42 +10,29 @@ const LocalRuntimePage = lazyWithRetry(() => import("./LocalRuntimePage")
   .then((module) => module.LocalRuntimePage));
 
 /** The setup page of the desktop model the route names, mounted only while it is routed. */
-export function LocalRuntimePages({ enableDesktopRuntimes }: { enableDesktopRuntimes: boolean }) {
+export function LocalRuntimePages() {
   const { routing, studio } = useSynthesisSession();
-  const { activePage } = routing;
-  const mountedPages = useMemo(() => {
-    if (!enableDesktopRuntimes || !isSetupPage(activePage)) return [];
-    // Local runtime pages own model/audio buffers and an active native request.
-    // Unmounting the inactive page releases those resources immediately instead
-    // of retaining every runtime visited during the session.
-    return [activePage];
-  }, [activePage, enableDesktopRuntimes]);
+  const page = routing.activePage;
+  if (!isSetupPage(page)) return null;
 
-  return mountedPages.map((page) => {
-    const config = ENGINES[page].setupPage;
-    const isActive = activePage === page;
-    return (
-      <section
-        key={page}
-        data-testid={`local-runtime-panel-${page}`}
-        hidden={!isActive}
-        aria-hidden={!isActive}
-      >
-        <SurfaceErrorBoundary name={`The ${config.name} page`} resetKeys={[activePage]}>
-          <Suspense fallback={null}>
-            <LocalRuntimePage
-              active={isActive}
-              model={page}
-              name={config.name}
-              releaseDate={config.releaseDate}
-              params={config.params}
-              highlights={config.highlights}
-              links={config.links}
-              initialText={studio.text}
-            />
-          </Suspense>
-        </SurfaceErrorBoundary>
-      </section>
-    );
-  });
+  // Switching engines must release the previous page's model and audio buffers.
+  const config = ENGINES[page].setupPage;
+  return (
+    <section key={page} data-testid={`local-runtime-panel-${page}`}>
+      <SurfaceErrorBoundary name={`The ${config.name} page`} resetKeys={[page]}>
+        <Suspense fallback={null}>
+          <LocalRuntimePage
+            active
+            model={page}
+            name={config.name}
+            releaseDate={config.releaseDate}
+            params={config.params}
+            highlights={config.highlights}
+            links={config.links}
+            initialText={studio.text}
+          />
+        </Suspense>
+      </SurfaceErrorBoundary>
+    </section>
+  );
 }

@@ -15,6 +15,6 @@ Open TTS uses a Liquid Glass direction: translucent blurred surfaces, specular e
 | Shadows | `--shadow-xs/sm/md/lg`, `--shadow-accent-sm/md/lg`, `--shadow-glass-sm/md/lg` |
 | Icon sizes | `xs=12px`, `sm=14px`, `md=16px` |
 
-The `.glass*` utilities are intentionally unlayered so they win over Tailwind utilities. Use them on static containers and build interactive states from explicit utilities such as `bg-white/40`, `border-white/55`, `backdrop-blur-md`, and `shadow-glass-sm`. Electron on macOS also relies on transparent window vibrancy plus the `is-electron` / `is-mac` HTML classes, so keep that CSS scoping intact.
+The `.glass*` utilities are intentionally unlayered so they win over Tailwind utilities. Use them on static containers and build interactive states from explicit utilities such as `bg-white/40`, `border-white/55`, `backdrop-blur-md`, and `shadow-glass-sm`. On macOS, the renderer sets `is-mac` on the root HTML element. Keep native window vibrancy and title-bar drag regions scoped to that class.
 
 The creator components (pronunciation dictionaries, script tools, export panel) use solid content surfaces; only the pause menu is a `glass-pop` popover. No tokens changed.

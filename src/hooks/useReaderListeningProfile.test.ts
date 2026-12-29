@@ -6,7 +6,6 @@ import { useReaderListeningProfile } from "./useReaderListeningProfile";
 
 const settings = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "F1", language: "en" },
   audio8: { voice: "Clara" },
   supertonic3: { voice: "M1", language: "en" },
   qwen3: {},

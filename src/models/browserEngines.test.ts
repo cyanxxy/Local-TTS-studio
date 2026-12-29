@@ -45,11 +45,10 @@ const IDS = ["kitten", "paradee", "piper"] as const;
 describe.each(IDS)("%s engine descriptor", (id) => {
   const engine = ENGINES[id];
 
-  it("is a browser engine on both targets that honours exactly the Creator inputs its worker applies", () => {
+  it("is a browser engine that honours exactly the Creator inputs its worker applies", () => {
     expect(isBrowserEngineId(id)).toBe(true);
     expect(BROWSER_ENGINE_IDS).toContain(id);
     expect(engine.runtime).toBe("browser-worker");
-    expect(engine.targets).toEqual(["web", "desktop"]);
     expect(engine.capabilities).toEqual({
       speed: true,
       pauses: true,

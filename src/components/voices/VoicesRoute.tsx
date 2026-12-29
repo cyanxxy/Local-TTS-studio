@@ -1,3 +1,4 @@
+import { isSurfaceEngine } from "../../models/registry";
 import { useMemo } from "react";
 import { useQwen3Runtime } from "../../contexts/Qwen3RuntimeContext";
 import { useVoiceLibrary } from "../../hooks/useVoiceLibrary";
@@ -21,6 +22,7 @@ export function VoicesRoute() {
   return (
     <VoicesPage
       library={library}
+      canPreview={(id) => isSurfaceEngine(id) && engines.isEngineAvailable(id)}
       runtimeVoices={runtimeVoices}
       synthesize={synthesize}
       renderKey={renderKey}
@@ -28,7 +30,7 @@ export function VoicesRoute() {
       designAvailable={designInstalled}
       designUnavailableReason={qwen3.available
         ? "Install the Qwen3 VoiceDesign model in Qwen3 model setup to design voices."
-        : "Voice design runs on the Qwen3 engine, which needs the desktop app and its model."}
+        : "Voice design needs the Qwen3 runtime. Check Qwen3 model setup."}
     />
   );
 }

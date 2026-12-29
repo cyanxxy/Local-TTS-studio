@@ -1,5 +1,9 @@
+import { isIndexedDbSupported, openVersionedDatabase, requestResult, transactionDone } from "./indexedDb";
+
 const CACHE_DB_NAME = "local-tts-model-cache-v1";
 const CACHE_STORE_NAME = "cache-entries";
+// Separate metadata keeps Settings from deserializing model weights.
+const SIZE_STORE = "entry-sizes";
 const CACHE_KEY_DELIMITER = "::";
 const CACHE_PROBE_NAME = "__local_tts_cache_probe__";
 
@@ -34,10 +38,6 @@ interface CacheStorageLike {
 let dbPromise: Promise<IDBDatabase> | null = null;
 let nativeCacheUsablePromise: Promise<boolean> | null = null;
 
-function isIndexedDbAvailable(): boolean {
-  return typeof indexedDB !== "undefined";
-}
-
 function toUrl(request: RequestInfo | URL): string {
   if (typeof request === "string") return request;
   if (request instanceof URL) return request.toString();
@@ -63,41 +63,31 @@ function urlFromEntryId(cacheName: string, entryId: string): string {
   return entryId.startsWith(prefix) ? entryId.slice(prefix.length) : entryId;
 }
 
-function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed."));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB transaction aborted."));
-    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB transaction failed."));
-  });
-}
-
-async function openDatabase(): Promise<IDBDatabase> {
-  if (!isIndexedDbAvailable()) {
-    throw new Error("IndexedDB is not available in this environment.");
-  }
-
-  if (!dbPromise) {
-    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(CACHE_DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+function openDatabase(): Promise<IDBDatabase> {
+  dbPromise ??= openVersionedDatabase({
+    name: CACHE_DB_NAME,
+    unsupportedMessage: "IndexedDB is unavailable.",
+    blockedMessage: "The model cache upgrade is blocked. Close other instances of Open TTS and retry.",
+    migrations: [
+      {
+        version: 1,
+        migrate(db) {
           const store = db.createObjectStore(CACHE_STORE_NAME, { keyPath: "id" });
-          store.createIndex("cacheName", "cacheName", { unique: false });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("Failed to open cache database."));
-    });
-  }
-
+          store.createIndex("cacheName", "cacheName");
+        },
+      },
+      { version: 2, migrate: (db) => { db.createObjectStore(SIZE_STORE); } },
+    ],
+  }).then((db) => {
+    db.onversionchange = () => {
+      db.close();
+      dbPromise = null;
+    };
+    return db;
+  }, (cause) => {
+    dbPromise = null;
+    throw cause;
+  });
   return dbPromise;
 }
 
@@ -106,7 +96,7 @@ async function readEntry(cacheName: string, url: string): Promise<CacheEntryReco
   const transaction = db.transaction(CACHE_STORE_NAME, "readonly");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   const request = store.get(toEntryId(cacheName, url));
-  const result = await requestToPromise(request);
+  const result = await requestResult(request);
   // Read-only transactions auto-commit — no need to await transactionDone.
   return result as CacheEntryRecord | undefined;
 }
@@ -126,9 +116,10 @@ async function writeEntry(cacheName: string, url: string, response: Response): P
     updatedAt: Date.now(),
   };
 
-  const transaction = db.transaction(CACHE_STORE_NAME, "readwrite");
+  const transaction = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readwrite");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   store.put(entry);
+  transaction.objectStore(SIZE_STORE).put(body.byteLength, entry.id);
   await transactionDone(transaction);
 }
 
@@ -139,7 +130,7 @@ async function writeEntry(cacheName: string, url: string, response: Response): P
 
 async function deleteEntry(cacheName: string, url: string): Promise<boolean> {
   const db = await openDatabase();
-  const transaction = db.transaction(CACHE_STORE_NAME, "readwrite");
+  const transaction = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readwrite");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   const entryId = toEntryId(cacheName, url);
   const countRequest = store.count(entryId);
@@ -147,7 +138,10 @@ async function deleteEntry(cacheName: string, url: string): Promise<boolean> {
   countRequest.onsuccess = () => {
     existed = countRequest.result > 0;
     // Issued from the success callback so it joins the same transaction.
-    if (existed) store.delete(entryId);
+    if (existed) {
+      store.delete(entryId);
+      transaction.objectStore(SIZE_STORE).delete(entryId);
+    }
   };
   await transactionDone(transaction);
   return existed;
@@ -155,7 +149,7 @@ async function deleteEntry(cacheName: string, url: string): Promise<boolean> {
 
 async function deleteByCacheName(cacheName: string): Promise<boolean> {
   const db = await openDatabase();
-  const transaction = db.transaction(CACHE_STORE_NAME, "readwrite");
+  const transaction = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readwrite");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   const index = store.index("cacheName");
   const request = index.openKeyCursor(IDBKeyRange.only(cacheName));
@@ -170,6 +164,7 @@ async function deleteByCacheName(cacheName: string): Promise<boolean> {
       }
       deletedAny = true;
       store.delete(cursor.primaryKey);
+      transaction.objectStore(SIZE_STORE).delete(cursor.primaryKey);
       cursor.continue();
     };
     request.onerror = () => reject(request.error ?? new Error("Failed to iterate cache entries."));
@@ -184,7 +179,7 @@ async function deleteMatchingEntries(
   matches: (entry: PersistentCacheEntryRef) => boolean,
 ): Promise<PersistentCacheEntryRef[]> {
   const db = await openDatabase();
-  const transaction = db.transaction(CACHE_STORE_NAME, "readwrite");
+  const transaction = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readwrite");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   // The cacheName index yields each record's name (cursor.key) and primary key
   // without its value; the URL is recovered from the primary key.
@@ -209,6 +204,7 @@ async function deleteMatchingEntries(
         if (matches(ref)) {
           deleted.push(ref);
           store.delete(cursor.primaryKey);
+          transaction.objectStore(SIZE_STORE).delete(cursor.primaryKey);
         }
       }
 
@@ -221,8 +217,37 @@ async function deleteMatchingEntries(
   return deleted;
 }
 
+/** Version 1 entries have no byte count. Use a known asset size or report unknown. */
+export async function persistentCacheBytes(
+  matches: (entry: PersistentCacheEntryRef) => boolean,
+  legacySize: (url: string) => number | undefined,
+): Promise<number | null> {
+  if (!isIndexedDbSupported()) return 0;
+  const db = await openDatabase();
+  const tx = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readonly");
+  const sizes = tx.objectStore(SIZE_STORE);
+  const request = tx.objectStore(CACHE_STORE_NAME).index("cacheName").openKeyCursor();
+  let total: number | null = 0;
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    const cacheName = String(cursor.key);
+    const url = urlFromEntryId(cacheName, String(cursor.primaryKey));
+    if (matches({ cacheName, url })) {
+      const size = sizes.get(cursor.primaryKey);
+      size.onsuccess = () => {
+        const bytes = size.result ?? legacySize(url);
+        total = total === null || bytes === undefined ? null : total + bytes;
+      };
+    }
+    cursor.continue();
+  };
+  await transactionDone(tx);
+  return total;
+}
+
 async function listCacheNames(): Promise<string[]> {
-  if (!isIndexedDbAvailable()) return [];
+  if (!isIndexedDbSupported()) return [];
 
   const db = await openDatabase();
   const transaction = db.transaction(CACHE_STORE_NAME, "readonly");
@@ -250,14 +275,15 @@ async function listCacheNames(): Promise<string[]> {
 
 async function clearAllEntries(): Promise<void> {
   const db = await openDatabase();
-  const transaction = db.transaction(CACHE_STORE_NAME, "readwrite");
+  const transaction = db.transaction([CACHE_STORE_NAME, SIZE_STORE], "readwrite");
   const store = transaction.objectStore(CACHE_STORE_NAME);
   store.clear();
+  transaction.objectStore(SIZE_STORE).clear();
   await transactionDone(transaction);
 }
 
 function createPersistentCacheStorage(): CacheStorageLike | null {
-  if (!isIndexedDbAvailable()) return null;
+  if (!isIndexedDbSupported()) return null;
 
   return {
     async open(cacheName: string): Promise<CacheAdapterLike> {

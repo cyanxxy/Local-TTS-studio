@@ -48,6 +48,26 @@ describe("persistentCache", () => {
     await expect(module.ensurePersistentCacheStorage()).resolves.toBeUndefined();
   });
 
+  it("reports a blocked upgrade and retries after the old connection closes", async () => {
+    const cache = await loadModule();
+    const previous = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(DB_NAME, 1);
+      open.onupgradeneeded = () => {
+        const entries = open.result.createObjectStore("cache-entries", { keyPath: "id" });
+        entries.createIndex("cacheName", "cacheName");
+        entries.put({ id: "models::a", cacheName: "models", url: "a" });
+      };
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      await expect(cache.getPersistentCacheNames()).rejects.toThrow(/blocked/i);
+    } finally {
+      previous.close();
+    }
+    await expect(cache.getPersistentCacheNames()).resolves.toEqual(["models"]);
+  });
+
   it("uses native CacheStorage when it is available", async () => {
     const caches = {
       open: vi.fn(async () => ({})),

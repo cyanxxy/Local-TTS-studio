@@ -67,7 +67,6 @@ export const audio8Engine = {
   label: "Audio8 TTS",
   params: AUDIO8_PARAMS,
   runtime: "native-worker",
-  targets: ["desktop"],
   picker: "desktop",
   badge: "Local",
   capabilities,

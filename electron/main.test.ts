@@ -89,6 +89,8 @@ vi.mock("electron", () => ({
       mocks.windowOpened?.();
     }
 
+    webContents = { on: vi.fn() };
+    on = vi.fn();
     once = vi.fn();
     loadURL = () => Promise.resolve();
   },

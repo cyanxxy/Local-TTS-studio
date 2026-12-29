@@ -30,14 +30,10 @@ export function parseNpmUserAgent(userAgent) {
 }
 
 export function parseSetupArgs(args) {
-  const desktop = args.includes("--desktop");
-  const web = args.includes("--web");
-  if (desktop === web) {
-    throw new Error("Choose exactly one setup target: --web or --desktop.");
-  }
-  const unknown = args.filter((arg) => !["--desktop", "--web", "--check"].includes(arg));
+  const unknown = args.filter((arg) => !["--desktop", "--check"].includes(arg));
   if (unknown.length > 0) throw new Error(`Unknown setup option: ${unknown.join(", ")}`);
-  return { target: desktop ? "desktop" : "web", checkOnly: args.includes("--check") };
+  if (!args.includes("--desktop")) throw new Error("Specify --desktop to check or install desktop prerequisites.");
+  return { checkOnly: args.includes("--check") };
 }
 
 function toolWorks(command, args = ["--version"]) {
@@ -149,7 +145,7 @@ function checkDesktopRequirements() {
     return;
   }
 
-  throw new Error(`Desktop builds are not supported on ${process.platform}; use npm run setup:web.`);
+  throw new Error(`Desktop builds are not supported on ${process.platform}.`);
 }
 
 // Node refuses to spawn npm.cmd without a shell (the 18.20.2/20.12.2 security fix),
@@ -165,7 +161,7 @@ function detectNpmVersion() {
   if (reported) return reported;
 
   // Populated only under `npm run`; fall back to asking npm when invoked as
-  // `node scripts/setup.mjs --web`.
+  // `node scripts/setup.mjs --desktop`.
   const { command, args } = npmInvocation(["--version"]);
   const result = spawnSync(command, args, { cwd: rootDir, encoding: "utf8" });
   if (result.error || result.status !== 0) return null;
@@ -198,19 +194,18 @@ function installDependencies() {
 }
 
 export function runSetup(args = process.argv.slice(2)) {
-  const { target, checkOnly } = parseSetupArgs(args);
+  const { checkOnly } = parseSetupArgs(args);
   if (!isSupportedNodeVersion(process.versions.node)) {
     throw new Error(
       `Node ${process.versions.node} is unsupported. Install the version in .nvmrc (${pinnedNodeVersion()}).`,
     );
   }
   checkNpmVersion();
-  if (target === "desktop") checkDesktopRequirements();
+  checkDesktopRequirements();
   if (!checkOnly) installDependencies();
 
-  const nextCommand = target === "desktop" ? "npm run dev:desktop" : "npm run dev:web";
-  console.log(`${target === "desktop" ? "Desktop" : "Web"} prerequisites are ready.`);
-  if (!checkOnly) console.log(`Start Open TTS with: ${nextCommand}`);
+  console.log("Desktop prerequisites are ready.");
+  if (!checkOnly) console.log("Start Open TTS with: npm run dev");
 }
 
 const directRun = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;

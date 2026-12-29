@@ -5,7 +5,6 @@ import { buildListeningProfile, isSurfaceListeningEngine, listeningMatches } fro
 
 const settings = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "F1", language: "en" },
   audio8: { voice: "alloy" },
   supertonic3: { voice: "M1", language: "fr" },
   qwen3: {},

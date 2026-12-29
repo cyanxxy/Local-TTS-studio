@@ -1,6 +1,6 @@
+import { useModelLoader } from "./useModelLoader";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LocalBrowserSupport } from "../lib/browserSupport";
 import { createPronunciationDictionary } from "../lib/pronunciation/dictionary";
 import type { SurfaceEngineId } from "../models/registry";
 import type { SpeechPipelineChoices } from "../shared/speechPipelineRuntime";
@@ -36,12 +36,13 @@ const mock = vi.hoisted(() => {
   };
 });
 
+vi.mock("./useModelLoader", () => ({ useModelLoader: vi.fn() }));
 vi.mock("./useBrowserEngineRuntimes", () => ({
   useBrowserEngineRuntimes: vi.fn(() => ({
-    runtimes: { kokoro: mock.runtimes.kokoro, supertonic: mock.runtimes.supertonic },
-    voicesInUse: { kokoro: "af_heart", supertonic: "Female" },
-    states: { kokoro: mock.readyState, supertonic: mock.readyState },
-    voices: { kokoro: [], supertonic: [] },
+    runtimes: { kokoro: mock.runtimes.kokoro, kitten: mock.runtimes.kitten },
+    voicesInUse: { kokoro: "af_heart", kitten: "Female" },
+    states: { kokoro: mock.readyState, kitten: mock.readyState },
+    voices: { kokoro: [], kitten: [] },
     loadModel: vi.fn(),
     isRetakingSegment: false,
     handleRetakeSegment: vi.fn(),
@@ -58,17 +59,10 @@ vi.mock("../contexts/Qwen3RuntimeContext", () => ({
   useQwen3Runtime: () => ({ available: mock.qwen3Available, profile: { mode: "customVoice" }, speaker: "Aiden" }),
 }));
 
-const BROWSER_SUPPORT: LocalBrowserSupport = {
-  isSupported: true,
-  isIOS: false,
-  message: null,
-  supportedModels: ["kokoro", "supertonic"],
-  unsupportedModelMessages: {},
-};
+const BROWSER_SUPPORT = ["kokoro", "kitten"] as const;
 
 const ENGINE_SETTINGS = {
   kokoro: { voice: "af_heart" },
-  supertonic: { voice: "Female", language: "en" },
   kitten: { voice: "Bella" },
   paradee: { voice: "heart" },
   piper: { voice: "en_US-kristin-medium" },
@@ -93,10 +87,8 @@ function renderOrchestrator(initial: RenderOptions = {}) {
   const onEngineChange = vi.fn();
   const view = renderHook(({ surface }: { surface: Surface | null }) => useEngineOrchestrator({
     surface,
-    desktopRuntimesAvailable: true,
-    createSupertonic3Worker: () => ({}) as Worker,
-    enableDesktopRuntimes: true,
-    browserSupport: BROWSER_SUPPORT,
+    audio8Available: true,
+    supportedModels: BROWSER_SUPPORT,
     debugProfiling: false,
     initialState: { model: "kokoro", desktopModels: { studio: initial.studio ?? null, reader: initial.reader ?? null } },
     text: initial.text ?? "Enough text to speak aloud.",
@@ -111,7 +103,7 @@ function renderOrchestrator(initial: RenderOptions = {}) {
   return { ...view, beforeReaderAudioChange, onEngineChange };
 }
 
-const ALL_ENGINES: SurfaceEngineId[] = ["kokoro", "supertonic", "audio8", "supertonic3", "qwen3"];
+const ALL_ENGINES: SurfaceEngineId[] = ["kokoro", "kitten", "audio8", "supertonic3", "qwen3"];
 
 describe("useEngineOrchestrator", () => {
   beforeEach(() => {
@@ -149,18 +141,15 @@ describe("useEngineOrchestrator", () => {
   it("activates engines for the visible surface and keeps loaded ones the other surface selects", () => {
     const { rerender } = renderOrchestrator({ studio: "supertonic3", reader: null });
 
-    expect(vi.mocked(useBrowserEngineRuntimes).mock.calls.at(-1)?.[0]).toMatchObject({ active: false, retain: true });
-    expect(vi.mocked(useSupertonic3Runtime).mock.calls.at(-1)?.[0]).toMatchObject({ active: true, retain: true });
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)).toMatchObject(["supertonic3", { active: true, retainedModels: ["kokoro", "supertonic3"] }]);
+    expect(vi.mocked(useSupertonic3Runtime).mock.calls.at(-1)?.[0]).toMatchObject({ active: true });
     expect(vi.mocked(useAudio8Runtime).mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
     expect(vi.mocked(useQwen3LocalRuntime).mock.calls.at(-1)?.[0]).toMatchObject({ enabled: false });
-
     rerender({ surface: "reader" });
-    expect(vi.mocked(useBrowserEngineRuntimes).mock.calls.at(-1)?.[0]).toMatchObject({ active: true, retain: true });
-    expect(vi.mocked(useSupertonic3Runtime).mock.calls.at(-1)?.[0]).toMatchObject({ active: false, retain: true });
-
-    // Pages that synthesize nothing leave the browser model as it was.
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)).toMatchObject(["kokoro", { active: true, retainedModels: ["kokoro", "supertonic3"] }]);
+    expect(vi.mocked(useSupertonic3Runtime).mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
     rerender({ surface: null });
-    expect(vi.mocked(useBrowserEngineRuntimes).mock.calls.at(-1)?.[0]).toMatchObject({ active: true });
+    expect(vi.mocked(useModelLoader).mock.calls.at(-1)).toMatchObject(["kokoro", { active: true }]);
   });
 
   it("stops the generation of the engine the visible surface leaves, and only that one", () => {
@@ -190,13 +179,13 @@ describe("useEngineOrchestrator", () => {
 
     rerender({ surface: "studio" });
     expect(mock.runtimes.kokoro.cancelActiveGeneration).toHaveBeenCalledTimes(2);
-    expect(mock.runtimes.supertonic.cancelActiveGeneration).not.toHaveBeenCalled();
+    expect(mock.runtimes.kitten.cancelActiveGeneration).not.toHaveBeenCalled();
   });
 
   it("puts Studio's browser model back without retiring the audio on screen", () => {
     const { result } = renderOrchestrator({ surface: "reader" });
-    act(() => result.current.selectBrowserModel("reader", "supertonic"));
-    expect(result.current.chosenModel).toBe("supertonic");
+    act(() => result.current.selectBrowserModel("reader", "kitten"));
+    expect(result.current.chosenModel).toBe("kitten");
     vi.clearAllMocks();
 
     act(() => result.current.putBackBrowserModel("kokoro"));
@@ -223,18 +212,18 @@ describe("useEngineOrchestrator", () => {
   it("switches a surface to the browser model, saving Reader audio first", () => {
     const { result, beforeReaderAudioChange, onEngineChange } = renderOrchestrator({ studio: "audio8", reader: "qwen3" });
 
-    act(() => result.current.selectBrowserModel("reader", "supertonic"));
+    act(() => result.current.selectBrowserModel("reader", "kitten"));
 
     expect(beforeReaderAudioChange).toHaveBeenCalledOnce();
     expect(mock.runtimes.qwen3.resetGeneratedAudio).toHaveBeenCalled();
-    expect(result.current.activeModel).toBe("supertonic");
-    expect(result.current.engineIds).toEqual({ studio: "audio8", reader: "supertonic" });
+    expect(result.current.activeModel).toBe("kitten");
+    expect(result.current.engineIds).toEqual({ studio: "audio8", reader: "kitten" });
     expect(result.current.chosenDesktopModels).toEqual({ studio: "audio8", reader: null });
     expect(onEngineChange).toHaveBeenCalledOnce();
 
     // Choosing what is already selected changes nothing.
     vi.clearAllMocks();
-    act(() => result.current.selectBrowserModel("reader", "supertonic"));
+    act(() => result.current.selectBrowserModel("reader", "kitten"));
     expect(mock.runtimes.kokoro.resetGeneratedAudio).not.toHaveBeenCalled();
     expect(onEngineChange).not.toHaveBeenCalled();
   });

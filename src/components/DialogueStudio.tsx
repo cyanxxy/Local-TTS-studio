@@ -307,7 +307,7 @@ interface DialogueStudioPanelProps {
  * the panel only when something the dialogue uses has changed.
  */
 export function DialogueStudio() {
-  const { engines, creator, studio, environment } = useSynthesisSession();
+  const { engines, creator, studio } = useSynthesisSession();
   const { runtimes } = engines;
   const getRuntimes = useStableCallback(() => runtimes);
   const desktopOptions = engines.desktopModelOptions.studio;
@@ -318,7 +318,7 @@ export function DialogueStudio() {
       generationSettings={creator.generationSettings}
       getRuntimes={getRuntimes}
       studioEngineId={studio.engineId}
-      supportedModels={environment.browserSupport.supportedModels}
+      supportedModels={engines.runnableModels}
       desktopEngineIds={desktopEngineIds}
       kokoroVoices={engines.kokoroVoices}
       exportOptions={creator.exportOptions}

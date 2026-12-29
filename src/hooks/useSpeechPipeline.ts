@@ -12,7 +12,7 @@ import {
 import type { AudioChunk } from "../types";
 import type { UseAudioPlayerReturn } from "./useAudioPlayer";
 
-type LanguageSettings = Pick<SurfaceEngineSettings, "kokoro" | "supertonic" | "supertonic3" | "qwen3">;
+type LanguageSettings = Pick<SurfaceEngineSettings, "kokoro" | "supertonic3" | "qwen3">;
 
 interface Options {
   /** The script the visible surface speaks, as written. */

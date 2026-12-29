@@ -3,7 +3,6 @@ import { ReaderLibraryDatabase } from "./readerLibraryDatabase";
 
 type ReaderLibraryOperation =
   | "listDocuments"
-  | "getDocument"
   | "saveDocument"
   | "saveProgress"
   | "deleteDocument"
@@ -149,8 +148,6 @@ function handleRequest(request: WorkerRequest): unknown {
   switch (request.operation) {
     case "listDocuments":
       return database.listDocuments();
-    case "getDocument":
-      return database.getDocument(request.args[0]);
     case "saveDocument":
       return database.saveDocument(request.args[0]);
     case "saveProgress":

@@ -3,12 +3,11 @@ import type { Qwen3Profile } from "../../electron/qwen3Profiles";
 import type { Qwen3RuntimeSettings } from "../contexts/Qwen3RuntimeContext";
 import type { AppPage } from "../lib/appRouting";
 import type { CatalogVoice } from "../lib/voiceLibrary/catalog";
-import { isSurfaceEngine } from "../lib/voiceLibrary/presetRequest";
 import { bytesToBase64, clearStagedReference, stageReference } from "../lib/voiceLibrary/stagedReference";
 import type { VoiceLibraryStore } from "../lib/voiceLibrary/store";
 import type { ClonedVoiceRecord, VoiceRecord } from "../lib/voiceLibrary/types";
 import { decodeWav } from "../lib/wavCodec";
-import { isBrowserEngineId, type BrowserEngineId, type DesktopInlineEngineId, type SurfaceEngineId } from "../models/registry";
+import { isBrowserEngineId, isSurfaceEngine, LEGACY_SUPERTONIC_MESSAGE, type BrowserEngineId, type DesktopInlineEngineId, type SurfaceEngineId } from "../models/registry";
 import { QWEN3_ENGINE_SPEAKERS } from "../models/qwen3";
 
 export type ApplySurface = "studio" | "reader";
@@ -40,7 +39,7 @@ type Qwen3Controls = Pick<
 export interface VoiceApplierDeps {
   selectBrowserModel: (surface: ApplySurface, model: BrowserEngineId) => void;
   selectDesktopModel: (surface: ApplySurface, engine: DesktopInlineEngineId) => void;
-  desktopEngineAvailability: Readonly<Record<DesktopInlineEngineId, boolean>>;
+  isEngineAvailable: (engine: SurfaceEngineId) => boolean;
   /** Merge a voice (and language) into a Studio-owned engine's settings. */
   patchVoice: (engine: Exclude<SurfaceEngineId, "qwen3">, patch: { voice?: string; language?: string }) => void;
   setSpeed: (speed: number) => void;
@@ -59,7 +58,6 @@ interface PendingQwen3 {
   reference: { name: string; base64: string; signature: string; durationSec: number; transcript: string } | null;
 }
 
-const DESKTOP_ENGINES: readonly string[] = ["audio8", "supertonic3"];
 const QWEN3_MODE_MODEL_NAMES: Record<Qwen3Profile["mode"], string> = {
   customVoice: "CustomVoice",
   voiceClone: "voice clone",
@@ -108,7 +106,13 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
     const current = depsRef.current;
     const { preset, record } = voice;
     const where = SURFACE_NAME[surface];
-    if (preset.settings.speed !== undefined) current.setSpeed(preset.settings.speed);
+    if (preset.engineId === "supertonic") return { ok: false, message: LEGACY_SUPERTONIC_MESSAGE };
+    if (preset.engineId !== "neutts" && (!isSurfaceEngine(preset.engineId) || !current.isEngineAvailable(preset.engineId))) {
+      return { ok: false, message: `${voice.engineLabel} is unavailable on this device.` };
+    }
+    const applySpeed = () => {
+      if (preset.settings.speed !== undefined) depsRef.current.setSpeed(preset.settings.speed);
+    };
 
     const cloneReference = async (target: "qwen3-base" | "neutts") => {
       if (record?.kind !== "cloned" && record?.kind !== "designed") return null;
@@ -144,6 +148,8 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
         return { ok: false, message: error instanceof Error ? error.message : "This voice's reference clip could not be loaded." };
       }
       const live = depsRef.current;
+      if (!live.isEngineAvailable("chatterbox")) return { ok: false, message: "Chatterbox requires WebGPU." };
+      applySpeed();
       live.selectBrowserModel(surface, "chatterbox");
       live.patchVoice("chatterbox", { voice: voiceId });
       // The engine now has the clip through its resolver, so nothing stays staged.
@@ -152,7 +158,8 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
       return { ok: true, message: `Using ${voice.name} in ${where}.` };
     }
 
-    if (isBrowserEngineId(preset.engineId) && isSurfaceEngine(preset.engineId)) {
+    if (isBrowserEngineId(preset.engineId)) {
+      applySpeed();
       current.selectBrowserModel(surface, preset.engineId);
       current.patchVoice(preset.engineId, {
         voice: preset.voiceId,
@@ -162,13 +169,11 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
       return { ok: true, message: `Using ${voice.name} in ${where}.` };
     }
 
-    if (DESKTOP_ENGINES.includes(preset.engineId) && isSurfaceEngine(preset.engineId)) {
-      const engine = preset.engineId as DesktopInlineEngineId;
-      if (!current.desktopEngineAvailability[engine]) {
-        return { ok: false, message: `${voice.engineLabel} isn't available in this build.` };
-      }
+    if (preset.engineId === "audio8" || preset.engineId === "supertonic3") {
+      const engine = preset.engineId;
+      applySpeed();
       current.selectDesktopModel(surface, engine);
-      current.patchVoice(engine as "audio8" | "supertonic3", {
+      current.patchVoice(engine, {
         voice: preset.voiceId,
         ...(engine === "supertonic3" && preset.settings.language ? { language: preset.settings.language } : {}),
       });
@@ -178,7 +183,7 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
 
     if (preset.engineId === "qwen3") {
       const { qwen3 } = current;
-      if (!qwen3.available) return { ok: false, message: "Qwen3 runs in the desktop app once its model is installed." };
+      if (!qwen3.available) return { ok: false, message: "Qwen3 is unavailable. Check Qwen3 model setup." };
       const mode = qwen3ModeFor(voice);
       const profile = pickInstalledProfile(qwen3, mode);
       if (!profile) {
@@ -200,6 +205,8 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
       }
       // Re-read after the await: the controls may have moved on.
       const live = depsRef.current;
+      if (!live.isEngineAvailable("qwen3")) return { ok: false, message: "Qwen3 is unavailable." };
+      applySpeed();
       live.selectDesktopModel(surface, "qwen3");
       if (mode === "customVoice" && QWEN3_ENGINE_SPEAKERS.some((speaker) => speaker.id === preset.voiceId)) {
         live.qwen3.setSpeaker(preset.voiceId);
@@ -238,6 +245,7 @@ export function useVoiceApplier(deps: VoiceApplierDeps): (voice: CatalogVoice, s
       if (!depsRef.current.neuttsEnabled) {
         return { ok: false, message: "Turn on NeuTTS in Settings, then use this voice from its page." };
       }
+      applySpeed();
       depsRef.current.navigate("neutts");
       return { ok: true, message: `Loaded ${voice.name} on the NeuTTS page.` };
     }

@@ -779,7 +779,7 @@ export function chunkForSupertonicDetailed(text: string, options: ChunkingOption
 
 export function chunkTextForModelDetailed(
   text: string,
-  model: ModelType,
+  model: ModelType | "supertonic",
   options: ChunkingOptions = {},
 ): TextChunk[] {
   const trimmed = text.trim();
@@ -796,7 +796,7 @@ export function chunkTextForModelDetailed(
 
 export function chunkTextForModel(
   text: string,
-  model: ModelType,
+  model: ModelType | "supertonic",
   options: ChunkingOptions = {},
 ): string[] {
   return chunkTextForModelDetailed(text, model, options).map((chunk) => chunk.text);

@@ -191,13 +191,3 @@ export function buildClonedVoice(source: ClipSource, settings: CloneSettings, de
     warnings,
   };
 }
-
-/**
- * The seam for automatic transcription. Whisper is paused, so the wizard asks
- * for the transcript by hand; passing a function of this type to the wizard
- * adds a "Transcribe" button that fills the field with its result.
- */
-export type TranscribeClip = (
-  clip: { samples: Float32Array; sampleRate: number; language: string },
-  signal: AbortSignal,
-) => Promise<string>;

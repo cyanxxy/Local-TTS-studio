@@ -8,7 +8,6 @@
 /** Request/response channels (`ipcRenderer.invoke` → `ipcMain.handle`). */
 export const IPC_INVOKE_CHANNELS = [
   "reader-library:list-documents",
-  "reader-library:get-document",
   "reader-library:save-document",
   "reader-library:save-progress",
   "reader-library:delete-document",
@@ -37,12 +36,14 @@ export const IPC_INVOKE_CHANNELS = [
   "audio8:cache-info",
   "audio8:clear-cache",
   "app:reveal-model-cache",
+  "audiobook:save",
 ] as const;
 
 /** Fire-and-forget messages (`ipcRenderer.send` → `ipcMain.on`). */
 export const IPC_MESSAGE_CHANNELS = [
   "reader-library:flush-complete",
   "app:set-theme-source",
+  "app:audio-active",
 ] as const;
 
 /** Messages that transfer a MessagePort (`ipcRenderer.postMessage` → `ipcMain.on`). */
@@ -55,6 +56,8 @@ export const IPC_PORT_CHANNELS = [
 /** Events main pushes to renderers (`webContents.send` → `ipcRenderer.on`). */
 export const RENDERER_EVENT_CHANNELS = [
   "reader-library:flush",
+  "reader-library:checkpoint",
+  "audiobook:start-download",
   "local-tts:progress",
   // Audio chunks of a generation, then its end marker, in one ordered stream.
   "local-tts:audio-stream",

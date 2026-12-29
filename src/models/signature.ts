@@ -4,9 +4,8 @@ import type { EngineCapabilities } from "./types";
 
 /**
  * Narrows the Creator tuning to the fields an engine with `capabilities`
- * actually reads. `language` must be the engine's own language setting: the
- * shared tuning carries the Supertonic 2 language for every engine, so taking
- * it from there would let one engine's picker invalidate another's audio.
+ * actually reads. Use the engine’s own language so another selection cannot
+ * invalidate its audio.
  */
 export function audibleTuning(
   capabilities: EngineCapabilities,

@@ -5,22 +5,19 @@ proprietary storage SDK. Persistence stays on the user's device.
 
 ## Storage backends
 
-| App target | Reader library | Preferences and routing | Model files |
-|---|---|---|---|
-| Web | IndexedDB | `localStorage` | Browser Cache API / IndexedDB |
-| Electron desktop | SQLite | `localStorage` | Per-user app cache |
+Electron stores the Reader library in SQLite and preferences in `localStorage`.
+The Voice Library and Generation History each use a separate IndexedDB database
+in the renderer. Model files live in the per-user app cache.
 
-The Voice Library and Generation History are renderer IndexedDB databases on both targets and are independent of the Reader library (see below).
-
-The Reader backends are independent apart from one upgrade path: the first time
-a desktop build reads the library, it imports the documents a pre-SQLite release
+On first use, the Reader imports documents a pre-SQLite release
 left in the renderer's IndexedDB, so upgrading does not look like an erased
 library. That import copies documents and the active-document selection, never
 cached audio — audio is regenerated on demand instead of being streamed across
 the bridge while the app is still starting. The IndexedDB copy is left in place
 so an older desktop build still finds its data, and an import that fails is
 retried on the next launch. Electron never rewrites or deletes Reader records in
-IndexedDB.
+IndexedDB. If the Reader bridge is unavailable, the app warns that changes
+will stay in memory until the app closes. Restart Open TTS to reconnect.
 
 Electron uses the public-domain SQLite engine included with its Node.js runtime
 through `node:sqlite`; there is no native package to install or rebuild. The
@@ -61,8 +58,7 @@ keeps only the known progress fields (ids are bounded to 512 characters) and
 clamps a timestamp to 2 seconds ahead of the clock so a future-dated row
 cannot block later writes. Document and audio timestamps are clamped the same
 way, on write and when compared with a stored row, so a clock that once ran
-ahead cannot leave every later save silently stale. On the web the same record
-is a `progress:<id>` key in the settings store.
+ahead cannot leave every later save silently stale.
 
 Two more additions follow the same pattern and also leave `user_version` at 1:
 
@@ -102,7 +98,7 @@ one per call. Requests that get no answer within 60 seconds fail and the
 worker is restarted, and at most four section-audio saves may stream at once. Document and audio writes reject
 older snapshots so a delayed renderer write cannot replace a newer one. Writes
 that carry an equal timestamp are the same logical snapshot, so the last one
-wins — matching the IndexedDB backend the web Reader uses.
+wins.
 
 Deleting a document or its audio also cancels any streamed save still arriving
 for it. A save is only committed once its final chunk lands, and `reader_audio`
@@ -116,19 +112,15 @@ asks every open window to write those out and waits for them before the worker
 stops accepting work, because closing the worker first left the last edit
 rejected and silently discarded. The flush also writes the section audio the
 Reader is holding, and waits for audio saves already in flight. A window that
-never answers cannot delay the quit past its bounded flush window. Closing a window or a browser tab flushes
-the same way, on both targets.
+never answers cannot delay the quit past its bounded flush window. Closing the window triggers the same flush.
 
 ## Generated-audio cache writes
 
 Section audio is stored with a metadata record that keeps the `signature` the
 audio was generated under and a `synthesisComplete` flag, so the Reader can ask
 `reader-library:get-audio-signature` whether a section is complete without
-reading its PCM (the web build falls back to the audio record for entries saved
-before the metadata held a signature). The Reader no longer rewrites unchanged
-audio on restore or at the gaps between streamed chunks, streaming saves land
-about every 30 seconds, and the browser cache compares metadata instead of
-reading audio to check timestamps. Reader signatures are version 2: audio saved
+reading its PCM. The Reader skips unchanged audio on restore and between chunks.
+It saves streaming audio about every 30 seconds. Reader signatures are version 2: audio saved
 under a version 1 signature is recognized and re-saved when its inputs match,
 and otherwise regenerates once.
 
@@ -191,9 +183,18 @@ under `transformers-cache-kitten-v1`, `-paradee-v1`, and `-piper-v1` (Kitten
 holds every downloaded size and Piper every downloaded voice); the model-storage **Re-download** action deletes
 the whole cache for these engines.
 
+Chatterbox uses the Transformers.js IndexedDB cache. New entries store their
+byte counts separately so Settings can measure downloads without reading the
+model weights. For older entries the app uses the pinned asset sizes where
+available. You can delete files even when their size is unknown.
+Settings counts each store once, including when IndexedDB provides the Cache
+Storage fallback. If older Supertonic 2 files are present, **Settings → Storage**
+shows them separately so you can remove those downloads without deleting
+Supertonic 3 or your recordings.
+
 ## Cache limits and backup
 
-SQLite uses the same generated-audio limits as the web Reader: 96 sections or
+SQLite limits generated audio to 96 sections or
 512 MiB total, with a 256 MiB maximum for one entry. The current write is
 protected while older entries are pruned.
 

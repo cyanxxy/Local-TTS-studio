@@ -1,9 +1,10 @@
+import { isSurfaceEngine } from "../../models/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { LocalTtsQwen3Setup } from "../../electron";
 import { getQwen3Profiles } from "../../../electron/qwen3Profiles";
 import type { Qwen3RuntimeSettings } from "../../contexts/Qwen3RuntimeContext";
 import type { SurfaceEngineSettings } from "../../models/registry";
-import { PresetRequestError, buildPresetRequest, isSurfaceEngine, presetRenderKey, type PresetRequestContext } from "./presetRequest";
+import { PresetRequestError, buildPresetRequest, presetRenderKey, type PresetRequestContext } from "./presetRequest";
 import type { VoicePreset } from "./types";
 
 const profiles = getQwen3Profiles("darwin", "arm64");
@@ -49,7 +50,6 @@ function context(overrides: Partial<PresetRequestContext> = {}): PresetRequestCo
     tuning: { speed: 1, quality: 5 },
     engineSettings: {
       kokoro: { voice: "af_heart" },
-      supertonic: { voice: "F1", language: "en" },
       audio8: { voice: "clara" },
       kitten: { voice: "Bella" },
       paradee: { voice: "heart" },
@@ -81,7 +81,7 @@ describe("buildPresetRequest", () => {
   it("keeps an engine's current language unless the preset names one", async () => {
     const keep = await buildPresetRequest("Hi.", preset({ engineId: "supertonic3", voiceId: "F2" }), context());
     expect(keep.request.settings).toEqual({ voice: "F2", language: "en" });
-    const override = await buildPresetRequest("Hola.", preset({ engineId: "supertonic", voiceId: "M2", settings: { language: "es" } }), context());
+    const override = await buildPresetRequest("Hola.", preset({ engineId: "supertonic3", voiceId: "M2", settings: { language: "es" } }), context());
     expect(override.request.settings).toEqual({ voice: "M2", language: "es" });
   });
 
@@ -165,8 +165,18 @@ describe("buildPresetRequest", () => {
       .rejects.toThrow(/aren't available/);
   });
 
+  it("checks device availability before loading a saved reference", async () => {
+    const resolveChatterboxVoice = vi.fn();
+    const ctx = { ...context(), resolveChatterboxVoice, isEngineAvailable: () => false };
+    await expect(buildPresetRequest("Hello", preset({ engineId: "chatterbox", libraryVoiceId: "c1" }), ctx))
+      .rejects.toThrow(/unavailable/);
+    expect(resolveChatterboxVoice).not.toHaveBeenCalled();
+  });
+
   it("refuses engines without a surface runtime", async () => {
     await expect(buildPresetRequest("Hi.", preset({ engineId: "neutts" }), context())).rejects.toThrow(/own page/);
+    expect(isSurfaceEngine("supertonic")).toBe(false);
+    await expect(buildPresetRequest("Hi.", preset({ engineId: "supertonic" }), context())).rejects.toThrow(/Supertonic 2/);
     expect(isSurfaceEngine("kokoro")).toBe(true);
     expect(isSurfaceEngine("neutts")).toBe(false);
     expect(isSurfaceEngine("nonsense")).toBe(false);
@@ -194,9 +204,9 @@ describe("buildPresetRequest", () => {
     });
 
     it("follows the engine's live settings that the preset leaves open", async () => {
-      const sup = preset({ engineId: "supertonic", voiceId: "F1" });
+      const sup = preset({ engineId: "supertonic3", voiceId: "F1" });
       const ctx = context();
-      const changed = { ...ctx, engineSettings: { ...ctx.engineSettings, supertonic: { voice: "F1", language: "fr" } } } as PresetRequestContext;
+      const changed = { ...ctx, engineSettings: { ...ctx.engineSettings, supertonic3: { voice: "F1", language: "fr" } } } as PresetRequestContext;
       expect(await keyOf(sup, changed)).not.toBe(await keyOf(sup, ctx));
       const chatter = preset({ engineId: "chatterbox", voiceId: "default" });
       const warmer = { ...ctx, engineSettings: { ...ctx.engineSettings, chatterbox: { voice: "default", temperature: 1.4, seed: null } } } as PresetRequestContext;

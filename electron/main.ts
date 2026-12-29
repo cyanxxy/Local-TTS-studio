@@ -1,3 +1,4 @@
+import { registerAudiobookIpc } from "./ipc/registerAudiobookIpc";
 import { app, BrowserWindow, ipcMain } from "electron";
 import fs from "fs";
 import os from "os";
@@ -71,11 +72,9 @@ function start(): void {
 
   registerAppScheme();
 
-  // WebGPU powers all browser-native inference. Chromium still gates it behind this
-  // switch on Linux and on some blocklisted GPUs; Linux additionally needs Vulkan,
-  // which Electron does not enable on its own.
-  app.commandLine.appendSwitch("enable-unsafe-webgpu");
+  // Use Chromium’s normal GPU eligibility checks on the shipping platforms.
   if (process.platform === "linux") {
+    app.commandLine.appendSwitch("enable-unsafe-webgpu");
     app.commandLine.appendSwitch("enable-features", "Vulkan");
   }
 
@@ -142,6 +141,12 @@ function start(): void {
       logger: diagnostics.logger("local-tts"),
     }));
     shutdown.register(registerAudio8Ipc(ipc, { userDataPath }));
+    ipc.on("app:audio-active", (event, active) => {
+      if (typeof active === "boolean" && event.senderFrame === event.sender.mainFrame) {
+        event.sender.setBackgroundThrottling(!active);
+      }
+    });
+    registerAudiobookIpc(ipc);
     registerAppearanceIpc(ipc);
     registerStorageIpc(ipc, { userDataPath });
     // Last, so the flush also covers what the participants above log as they stop.
